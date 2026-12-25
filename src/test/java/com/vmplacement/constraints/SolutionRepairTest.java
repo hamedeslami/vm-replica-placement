@@ -76,6 +76,30 @@ class SolutionRepairTest {
     }
 
     @Test
+    void repairsReplicaOnExactlyEqualHardware() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(1, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(2, 16_000, 8, 2.5, 1)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 4_000, 4, 1),
+                new VirtualMachine(1, 4_000, 4, 1),
+                new VirtualMachine(2, 2_000, 2, 1)
+        );
+        Dataset dataset = new Dataset(pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2))),
+                new double[][]{{0, 1, 2}, {1, 0, 1}, {2, 1, 0}});
+        ConstraintValidator validator = new ConstraintValidator();
+        PlacementSolution repaired = new SolutionRepair(validator).repair(
+                dataset, new PlacementSolution(new int[]{0, 0, 1}));
+
+        assertTrue(validator.isFeasible(dataset, repaired));
+        assertTrue(ConstraintValidator.hardwareStrictlyStronger(
+                dataset.pm(repaired.getHost(2)), dataset.pm(repaired.getHost(0))));
+    }
+
+    @Test
     void leavesAlreadyFeasibleSolutionUnchanged() {
         List<PhysicalMachine> pms = List.of(
                 new PhysicalMachine(0, 8_000, 8, 2.5, 1),
