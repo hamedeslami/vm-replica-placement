@@ -41,7 +41,7 @@ public final class SolutionRepair {
         // The paper does not specify the order of invalid VMs; ties are resolved by VM id.
         ordered.sort(Comparator
                 // A primary must be reinserted before its replicas so their
-                // Scenario 1 hardware requirement can be evaluated.
+                // strict hardware-superiority requirement can be evaluated.
                 .comparing((Integer id) -> dataset.primaryOfReplica(id).isPresent())
                 .thenComparing(Comparator.comparingInt(
                         (Integer id) -> dataset.vm(id).cpuRequiredCores()).reversed())
