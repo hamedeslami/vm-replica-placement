@@ -1,0 +1,62 @@
+package com.vmplacement.algorithm;
+
+import com.vmplacement.constraints.ConstraintValidator;
+import com.vmplacement.model.*;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class NSGA3OptimizerTest {
+    private Dataset dataset() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 3.0, 1),
+                new PhysicalMachine(1, 8_000, 8, 2.0, 2),
+                new PhysicalMachine(2, 8_000, 8, 3.5, 3),
+                new PhysicalMachine(3, 8_000, 8, 2.5, 4),
+                new PhysicalMachine(4, 8_000, 8, 3.2, 5),
+                new PhysicalMachine(5, 8_000, 8, 2.8, 6)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 1_000, 2, 1),
+                new VirtualMachine(1, 1_000, 2, 1),
+                new VirtualMachine(2, 1_000, 2, 1),
+                new VirtualMachine(3, 1_000, 2, 1)
+        );
+        return new Dataset(pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2)), new VmReplicaMapping(1, List.of(3))),
+                new double[][]{
+                        {0, 2, 5, 8, 3, 7},
+                        {2, 0, 4, 6, 5, 3},
+                        {5, 4, 0, 2, 6, 4},
+                        {8, 6, 2, 0, 7, 5},
+                        {3, 5, 6, 7, 0, 2},
+                        {7, 3, 4, 5, 2, 0}
+                });
+    }
+
+    @Test
+    void returnsNonEmptyFeasibleParetoFront() {
+        Dataset dataset = dataset();
+        NSGA3Config config = new NSGA3Config(12, 8, 3, 0.9, 0.25, 20, 100, 1234L);
+        OptimizationResult result = new NSGA3Optimizer(dataset, config).optimize();
+
+        assertFalse(result.paretoFront().isEmpty());
+        assertEquals(8, result.generationsCompleted());
+        ConstraintValidator validator = new ConstraintValidator();
+        for (SolutionResult item : result.paretoFront()) {
+            assertTrue(validator.isFeasible(dataset, item.solution()));
+            assertEquals(3, item.objectives().toArray().length);
+        }
+        // No member of the returned first front may dominate another member.
+        for (int i = 0; i < result.paretoFront().size(); i++) {
+            for (int j = 0; j < result.paretoFront().size(); j++) {
+                if (i == j) continue;
+                assertFalse(NSGA3Math.dominates(
+                        result.paretoFront().get(i).objectives().toArray(),
+                        result.paretoFront().get(j).objectives().toArray()));
+            }
+        }
+    }
+}
