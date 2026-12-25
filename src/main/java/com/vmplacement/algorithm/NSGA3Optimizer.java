@@ -2,6 +2,7 @@ package com.vmplacement.algorithm;
 
 import com.vmplacement.constraints.ConstraintValidator;
 import com.vmplacement.constraints.SolutionRepair;
+import com.vmplacement.comparison.FeasiblePlacementInitializer;
 import com.vmplacement.model.Dataset;
 import com.vmplacement.model.PlacementSolution;
 import com.vmplacement.objectives.ObjectiveEvaluator;
@@ -24,6 +25,7 @@ public final class NSGA3Optimizer {
     private final SolutionRepair repair = new SolutionRepair(validator);
     private final ObjectiveEvaluator evaluator = new ObjectiveEvaluator();
     private final List<double[]> referenceDirections;
+    private PlacementSolution feasibleFallback;
 
     public NSGA3Optimizer(Dataset dataset, NSGA3Config config) {
         this.dataset = Objects.requireNonNull(dataset);
@@ -108,24 +110,11 @@ public final class NSGA3Optimizer {
     }
 
     private List<Individual> initializePopulation() {
+        List<PlacementSolution> feasibleSeeds = FeasiblePlacementInitializer.createPopulation(
+                dataset, config.populationSize(), config.seed());
+        feasibleFallback = feasibleSeeds.get(0).copy();
         List<Individual> population = new ArrayList<>(config.populationSize());
-        for (int i = 0; i < config.populationSize(); i++) {
-            PlacementSolution feasible = null;
-            for (int attempt = 0; attempt < config.initializationAttempts() && feasible == null; attempt++) {
-                int[] genes = new int[dataset.numberOfVms()];
-                for (int gene = 0; gene < genes.length; gene++) {
-                    genes[gene] = random.nextInt(dataset.numberOfPms());
-                }
-                try {
-                    feasible = repair.repair(dataset, new PlacementSolution(genes));
-                } catch (IllegalStateException ignored) {
-                    // The paper's greedy repair can dead-end; retry with another random chromosome.
-                }
-            }
-            if (feasible == null) {
-                throw new IllegalStateException("Could not create a feasible initial individual after "
-                        + config.initializationAttempts() + " attempts. Check dataset feasibility or repair strategy.");
-            }
+        for (PlacementSolution feasible : feasibleSeeds) {
             population.add(createIndividual(feasible));
         }
         return population;
@@ -141,16 +130,10 @@ public final class NSGA3Optimizer {
     }
 
     private PlacementSolution randomFeasibleSolution() {
-        for (int attempt = 0; attempt < config.initializationAttempts(); attempt++) {
-            int[] genes = new int[dataset.numberOfVms()];
-            for (int gene = 0; gene < genes.length; gene++) genes[gene] = random.nextInt(dataset.numberOfPms());
-            try {
-                return repair.repair(dataset, new PlacementSolution(genes));
-            } catch (IllegalStateException ignored) {
-                // Retry.
-            }
+        if (feasibleFallback == null) {
+            throw new IllegalStateException("Feasible fallback has not been initialized.");
         }
-        throw new IllegalStateException("Unable to recover a feasible individual during evolution.");
+        return feasibleFallback.copy();
     }
 
     private Individual createIndividual(PlacementSolution solution) {
