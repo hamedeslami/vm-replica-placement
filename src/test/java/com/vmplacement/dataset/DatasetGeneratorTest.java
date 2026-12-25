@@ -29,7 +29,7 @@ class DatasetGeneratorTest {
     }
 
     @Test
-    void rejectsScenario1DatasetWithoutAnyDistinctReplicaHostCandidate() {
+    void rejectsDatasetWithoutAnyStrictlyStrongerReplicaHostCandidate() {
         assertThrows(IllegalArgumentException.class, () -> DatasetGenerator.generate(
                 new DatasetGenerator.Config(10, 1, 0.1, 50, 123L)));
     }
