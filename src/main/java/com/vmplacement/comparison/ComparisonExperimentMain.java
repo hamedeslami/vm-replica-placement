@@ -69,16 +69,20 @@ public final class ComparisonExperimentMain {
         }
 
         long psoStart = System.nanoTime();
-        PlacementSolution pso = MetaheuristicPlacementAlgorithms.pso(dataset, generations, population, seed);
-        addSingle(rows, "PSO", pso, millis(psoStart), evolutionaryEvaluations,
-                generations, population, seed, maxDistance, dataset, evaluator, validator);
+        MetaheuristicPlacementResult psoResult = MetaheuristicPlacementAlgorithms.psoResult(dataset, generations, population, seed);
+        double psoElapsed = millis(psoStart);
+        addParetoRows(rows, "PSO", psoResult.paretoFront(), psoResult.finalPopulationSize(),
+                psoResult.uniqueFinalPlacements(), psoResult.uniqueFinalObjectiveVectors(), psoElapsed,
+                evolutionaryEvaluations, generations, population, seed, maxDistance, dataset, validator);
 
         int moeadPopulation = MetaheuristicPlacementAlgorithms.simplexWeights(population).length;
         long moeadEvaluations = (long) moeadPopulation * (generations + 1L);
         long moeadStart = System.nanoTime();
-        PlacementSolution moead = MetaheuristicPlacementAlgorithms.moead(dataset, generations, population, seed);
-        addSingle(rows, "MOEA_D", moead, millis(moeadStart), moeadEvaluations,
-                generations, moeadPopulation, seed, maxDistance, dataset, evaluator, validator);
+        MetaheuristicPlacementResult moeadResult = MetaheuristicPlacementAlgorithms.moeadResult(dataset, generations, population, seed);
+        double moeadElapsed = millis(moeadStart);
+        addParetoRows(rows, "MOEA_D", moeadResult.paretoFront(), moeadResult.finalPopulationSize(),
+                moeadResult.uniqueFinalPlacements(), moeadResult.uniqueFinalObjectiveVectors(), moeadElapsed,
+                moeadEvaluations, generations, moeadPopulation, seed, maxDistance, dataset, validator);
 
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
@@ -125,10 +129,29 @@ public final class ComparisonExperimentMain {
                 "NSGA-III diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, distinctParetoObjectiveVectors=%d%n",
                 nsgaResult.finalPopulationSize(), nsgaResult.uniqueFinalPlacements(),
                 nsgaResult.uniqueFinalObjectiveVectors(), nsgaResult.paretoFront().size());
-        System.out.println("Selection policies: PSO=internal archive compromise; MOEA/D=internal population compromise; NSGA-III=normalized compromise selected from its reported Pareto front.");
+        System.out.println("Selection policy: PSO, MOEA/D and NSGA-III all use MIN_MAX_NORMALIZED_SUM over their reported non-dominated fronts.");
         System.out.println("CSV: " + csv.toAbsolutePath());
         System.out.println("NOTE: Greedy methods are one-pass baselines, not equal-budget evolutionary runs.");
         System.out.println("NOTE: PSO/MOEA-D are discrete adaptations; they are not exact reproductions of the authors' implementations.");
+    }
+
+    private static void addParetoRows(List<Row> rows, String algorithm,
+                                      List<com.vmplacement.algorithm.SolutionResult> front,
+                                      int finalPopulationSize, int uniquePlacements, int uniqueObjectiveVectors,
+                                      double runtimeMs, long evaluations, int generations, int population,
+                                      long seed, double maxDistance, Dataset dataset, ConstraintValidator validator) {
+        if (front.isEmpty()) throw new IllegalStateException(algorithm + " produced an empty Pareto front");
+        List<ObjectiveValues> values = front.stream().map(com.vmplacement.algorithm.SolutionResult::objectives).toList();
+        int selectedIndex = selectBalancedIndex(values);
+        for (int i = 0; i < front.size(); i++) {
+            var result = front.get(i);
+            PlacementSolution solution = result.solution();
+            rows.add(new Row(algorithm, "PARETO_FRONT", i + 1, front.size(),
+                    finalPopulationSize, uniquePlacements, uniqueObjectiveVectors, i == selectedIndex,
+                    result.objectives(), validator.isFeasible(dataset, solution), runtimeMs, evaluations,
+                    generations, population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
+                    dataset.numberOfPms(), maxDistance));
+        }
     }
 
     static int selectBalancedIndex(List<ObjectiveValues> values) {
@@ -205,8 +228,7 @@ public final class ComparisonExperimentMain {
 
     private static String selectionPolicy(String algorithm) {
         return switch (algorithm) {
-            case "PSO" -> "INTERNAL_ARCHIVE_MIN_MAX_NORMALIZED_SUM";
-            case "MOEA_D" -> "INTERNAL_POPULATION_MIN_MAX_NORMALIZED_SUM";
+            case "PSO", "MOEA_D" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM";
             case "NSGA_III" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM";
             default -> "NOT_APPLICABLE_SINGLE_BASELINE";
         };
