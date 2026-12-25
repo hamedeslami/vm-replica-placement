@@ -77,12 +77,12 @@ public final class ConstraintValidator {
                                     + " and replica VM " + replicaId
                                     + " are placed on the same PM " + primaryPm));
                 } else if (replicaPm >= 0 && replicaPm < n
-                        && !hardwareAtLeast(dataset.pm(replicaPm), dataset.pm(primaryPm))) {
+                        && !hardwareStrictlyStronger(dataset.pm(replicaPm), dataset.pm(primaryPm))) {
                     violations.add(new ConstraintViolation(
                             ConstraintViolation.Type.REPLICA_HARDWARE_INCOMPATIBLE,
                             replicaId, replicaPm,
                             "Replica VM " + replicaId + " is hosted by PM " + replicaPm
-                                    + " whose RAM/CPU/clock is weaker than primary host PM " + primaryPm));
+                                    + " whose RAM/CPU/clock is not strictly stronger than primary host PM " + primaryPm));
                 }
             }
         }
@@ -118,7 +118,7 @@ public final class ConstraintValidator {
                 int replicaHost = solution.getHost(replicaId);
                 if (replicaHost == primaryHost) return false;
                 if (replicaHost < 0 || replicaHost >= n
-                        || !hardwareAtLeast(dataset.pm(replicaHost), dataset.pm(primaryHost))) return false;
+                        || !hardwareStrictlyStronger(dataset.pm(replicaHost), dataset.pm(primaryHost))) return false;
             }
         }
         return true;
@@ -159,16 +159,19 @@ public final class ConstraintValidator {
 
         if (primary.isPresent()) {
             int primaryHost = solution.getHost(primary.getAsInt());
-            if (primaryHost >= 0 && !hardwareAtLeast(dataset.pm(pmId), dataset.pm(primaryHost))) return false;
+            if (primaryHost >= 0 && !hardwareStrictlyStronger(dataset.pm(pmId), dataset.pm(primaryHost))) return false;
         }
 
         return true;
     }
 
-    /** Scenario 1: a replica host must be at least as capable as its primary host. */
-    public static boolean hardwareAtLeast(PhysicalMachine candidate, PhysicalMachine required) {
+    /** A replica host must be no weaker in any dimension and strictly stronger in at least one. */
+    public static boolean hardwareStrictlyStronger(PhysicalMachine candidate, PhysicalMachine required) {
         return candidate.ramCapacityMiB() >= required.ramCapacityMiB()
                 && candidate.cpuCapacityCores() >= required.cpuCapacityCores()
-                && candidate.clockRateGHz() + 1e-9 >= required.clockRateGHz();
+                && candidate.clockRateGHz() + 1e-9 >= required.clockRateGHz()
+                && (candidate.ramCapacityMiB() > required.ramCapacityMiB()
+                || candidate.cpuCapacityCores() > required.cpuCapacityCores()
+                || candidate.clockRateGHz() > required.clockRateGHz() + 1e-9);
     }
 }
