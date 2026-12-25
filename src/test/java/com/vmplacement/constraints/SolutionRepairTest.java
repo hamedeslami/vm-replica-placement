@@ -71,7 +71,7 @@ class SolutionRepairTest {
 
         PlacementSolution repaired = new SolutionRepair(validator).repair(dataset, invalid);
         assertTrue(validator.isFeasible(dataset, repaired));
-        assertTrue(ConstraintValidator.hardwareAtLeast(
+        assertTrue(ConstraintValidator.hardwareStrictlyStronger(
                 dataset.pm(repaired.getHost(2)), dataset.pm(repaired.getHost(0))));
     }
 
