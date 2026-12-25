@@ -76,11 +76,11 @@ public final class FeasibilityStressTestMain {
             }
 
             runRepeated(rows, dataset, seed, "FIRST_FIT", validator,
-                    () -> GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.FIRST_FIT));
+                    () -> List.of(GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.FIRST_FIT)));
             runRepeated(rows, dataset, seed, "NEXT_FIT", validator,
-                    () -> GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.NEXT_FIT));
+                    () -> List.of(GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.NEXT_FIT)));
             runRepeated(rows, dataset, seed, "BEST_FIT", validator,
-                    () -> GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.BEST_FIT));
+                    () -> List.of(GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.BEST_FIT)));
             runRepeated(rows, dataset, seed, "PSO", validator,
                     () -> MetaheuristicPlacementAlgorithms.psoResult(dataset, generations, population, seed)
                             .paretoFront().stream().map(SolutionResult::solution).toList());
