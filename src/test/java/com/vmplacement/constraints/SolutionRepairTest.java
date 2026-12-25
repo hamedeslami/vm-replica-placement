@@ -121,4 +121,38 @@ class SolutionRepairTest {
 
         assertArrayEquals(valid.toArray(), repaired.toArray());
     }
+
+    @Test
+    void reusesPrecomputedProfilesAndReportsRepairWork() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(1, 8_000, 8, 3.0, 1),
+                new PhysicalMachine(2, 8_000, 8, 3.5, 1)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 4_000, 4, 1),
+                new VirtualMachine(1, 4_000, 4, 1),
+                new VirtualMachine(2, 2_000, 2, 1)
+        );
+        Dataset dataset = new Dataset(
+                pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2))),
+                new double[][]{{0, 10, 20}, {10, 0, 5}, {20, 5, 0}}
+        );
+        ConstraintValidator validator = new ConstraintValidator();
+        SolutionRepair repair = new SolutionRepair(validator);
+        PlacementSolution invalid = new PlacementSolution(new int[]{0, 0, 0});
+
+        PlacementSolution first = repair.repair(dataset, invalid);
+        PlacementSolution second = repair.repair(dataset, invalid);
+
+        assertTrue(validator.isFeasible(dataset, first));
+        assertArrayEquals(first.toArray(), second.toArray());
+        SolutionRepair.RepairStatistics statistics = repair.statistics();
+        assertEquals(2, statistics.repairCalls());
+        assertEquals(0, statistics.failedRepairs());
+        assertEquals(1, statistics.profileBuilds());
+        assertTrue(statistics.invalidVmsReinserted() > 0);
+        assertTrue(statistics.pmCandidatesExamined() > 0);
+    }
 }
