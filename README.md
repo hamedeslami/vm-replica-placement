@@ -72,13 +72,13 @@ The three paper objectives are implemented independently under `com.vmplacement.
 The project now includes a dependency-free integer-coded NSGA-III implementation under
 `com.vmplacement.algorithm`:
 
-- Random integer sampling for the initial population.
+- A shared constructive feasible initializer: a group-aware First-Fit seed placement, with Next-Fit fallback, followed by atomic primary/replica-group relocation to diversify the initial population without violating capacity or strict hardware constraints.
 - Half-uniform crossover: exactly half of the differing chromosome positions are exchanged.
 - Polynomial mutation followed by rounding/clamping to a valid PM identifier.
 - Fast non-dominated sorting and reference-direction niching for environmental selection.
 - Independently testable NSGA-III primitives: dominance, non-dominated sorting, Das-Dennis reference directions, perpendicular distance, and niching.
 - Three independent minimization objectives; no weighted sum is used by NSGA-III.
-- Feasibility is restored after variation using the existing `SolutionRepair` implementation.
+- Feasibility is restored after variation using `SolutionRepair`; if repair reaches a dead end, the algorithm falls back to a known-feasible seed individual rather than repeatedly repairing fully random chromosomes.
 
 `NSGA3Config` exposes population size, generations, reference divisions, crossover and mutation
 parameters, repair retries, and random seed. Parameters not explicitly fixed by the paper are
@@ -192,6 +192,14 @@ Modeling assumptions for this initial integration:
 The CloudSim integration has been added to the source project, but it must be
 compiled and executed with Maven dependency resolution on a machine with access
 to Maven Central before treating the runtime integration as verified.
+
+## Scalable feasible population initialization
+
+PSO, MOEA/D, and NSGA-III share `FeasiblePlacementInitializer`. It first builds one complete feasible placement using the group-aware First-Fit constructive baseline (Next-Fit is the fallback). It then diversifies the initial population by relocating complete primary/replica groups atomically while maintaining RAM, CPU, primary/replica separation, and strict hardware-superiority constraints.
+
+This replaces the previous strategy of generating a fully random chromosome and repeatedly invoking repair. That strategy scales poorly because a chromosome contains every VM assignment and repair can repeatedly revisit thousands of PM candidates. During evolution, a failed repair now falls back to a previously validated feasible seed instead of launching another unbounded-cost initialization loop.
+
+The initializer is deterministic for a fixed dataset and seed. It is a heuristic, not a proof of global feasibility: if both constructive baselines fail, the experiment must stop and report initializer failure rather than label the dataset infeasible. Large-scale performance and success still require validation with the paper-scale pilot.
 
 ## Comparative algorithms (initial implementations)
 
