@@ -1,6 +1,5 @@
 package com.vmplacement.comparison;
 
-import com.vmplacement.constraints.*;
 import com.vmplacement.algorithm.SolutionResult;
 import com.vmplacement.model.*;
 import com.vmplacement.objectives.*;
@@ -12,8 +11,6 @@ import java.util.*;
 public final class MetaheuristicPlacementAlgorithms {
     private MetaheuristicPlacementAlgorithms() {}
     private static final ObjectiveEvaluator EVAL=new ObjectiveEvaluator();
-    private static final ConstraintValidator VALIDATOR=new ConstraintValidator();
-    private static final SolutionRepair REPAIR=new SolutionRepair(VALIDATOR);
 
     /**
      * Discrete MOPSO for categorical VM-to-PM assignments.
@@ -260,6 +257,11 @@ public final class MetaheuristicPlacementAlgorithms {
         }
 
         final int replacementLimit = Math.min(2, neighborhoodSize);
+        final int crossoverGroupCount = Math.max(1, Math.min(8,
+                (int) Math.ceil(d.replicaMappings().size() / (double) (size * 4))));
+        final int mutationGroupCount = d.replicaMappings().isEmpty() ? 0 : 1;
+        final boolean[] primaryTypesWithStrongerHost =
+                FeasiblePlacementInitializer.findEligiblePrimaryTypes(d);
         int progressInterval = Math.max(1, generations / 10);
         for (int generation = 0; generation < generations; generation++) {
             int[] order = shuffledIndices(size, random);
@@ -267,18 +269,10 @@ public final class MetaheuristicPlacementAlgorithms {
                 int[] neighbors = neighborhoods[subproblem];
                 int parentA = neighbors[random.nextInt(neighbors.length)];
                 int parentB = neighbors[random.nextInt(neighbors.length)];
-                int[] childGenes = new int[d.numberOfVms()];
-                double mutationProbability = Math.max(1.0 / childGenes.length, 0.01);
-
-                for (int gene = 0; gene < childGenes.length; gene++) {
-                    childGenes[gene] = random.nextBoolean()
-                            ? population[parentA][gene] : population[parentB][gene];
-                    if (random.nextDouble() < mutationProbability) {
-                        childGenes[gene] = random.nextInt(d.numberOfPms());
-                    }
-                }
-
-                PlacementSolution child = repairOrFallback(d, new PlacementSolution(childGenes), initialPopulation.get(random.nextInt(initialPopulation.size())));
+                PlacementSolution child = FeasiblePlacementInitializer.createMoeadOffspring(
+                        d, new PlacementSolution(population[parentA]),
+                        new PlacementSolution(population[parentB]), random,
+                        crossoverGroupCount, mutationGroupCount, primaryTypesWithStrongerHost);
                 double[] childObjectives = EVAL.evaluate(d, child).toArray();
                 updateIdealNadir(childObjectives, ideal, nadir);
 
@@ -437,15 +431,6 @@ public final class MetaheuristicPlacementAlgorithms {
         return new PlacementSolution(population[best]);
     }
 
-    private static PlacementSolution repairOrFallback(Dataset d, PlacementSolution candidate,
-                                                        PlacementSolution feasibleFallback) {
-        try {
-            return REPAIR.repair(d, candidate);
-        } catch (IllegalStateException deadEnd) {
-            // Keep the search population feasible without restarting an expensive random-repair loop.
-            return feasibleFallback.copy();
-        }
-    }
     private static double[] randomWeights(Random r){double a=r.nextDouble(),b=r.nextDouble(),c=r.nextDouble(),sum=a+b+c;return new double[]{a/sum,b/sum,c/sum};}
     private static double scalar(double[] f,double[] w){double s=0;for(int i=0;i<3;i++)s+=w[i]*f[i];return s;}
     private static double tcheby(double[] f,double[] w,double[] ideal){double max=0;for(int i=0;i<3;i++)max=Math.max(max,Math.max(1e-6,w[i])*Math.abs(f[i]-ideal[i]));return max;}
