@@ -26,7 +26,7 @@ public final class ComparisonExperimentMain {
     private ComparisonExperimentMain() {}
 
     private record Row(
-            String algorithm, String solutionSetType, int solutionIndex, int reportedSetSize,
+            String algorithm, String status, String solutionSetType, int solutionIndex, int reportedSetSize,
             int finalPopulationSize, int uniqueFinalPlacements, int uniqueFinalObjectiveVectors, boolean selected,
             ObjectiveValues objectives, boolean feasible, double runtimeMs,
             long objectiveEvaluations, int generations, int populationSize,
@@ -63,9 +63,20 @@ public final class ComparisonExperimentMain {
 
         for (GreedyPlacementAlgorithms.Strategy strategy : GreedyPlacementAlgorithms.Strategy.values()) {
             long start = System.nanoTime();
-            PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
-            addSingle(rows, strategy.name(), solution, millis(start), 0L, 0, 1,
-                    seed, maxDistance, dataset, evaluator, validator);
+            try {
+                PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
+                addSingle(rows, strategy.name(), solution, millis(start), 0L, 0, 1,
+                        seed, maxDistance, dataset, evaluator, validator);
+            } catch (IllegalStateException failure) {
+                double elapsed = millis(start);
+                rows.add(new Row(strategy.name(), "HEURISTIC_FAILED", "SINGLE_BASELINE", 0, 0,
+                        0, 0, 0, false,
+                        new ObjectiveValues(Double.NaN, Double.NaN, Double.NaN), false, elapsed,
+                        0L, 0, 1, seed, primaryVms, dataset.numberOfReplicas(),
+                        physicalMachines, maxDistance));
+                System.out.printf(Locale.ROOT, "%-10s | FAILED | runtime=%.2f ms | %s%n",
+                        strategy.name(), elapsed, failure.getMessage());
+            }
         }
 
         long psoStart = System.nanoTime();
@@ -102,7 +113,7 @@ public final class ComparisonExperimentMain {
         for (var solutionResult : reportedFront) {
             PlacementSolution solution = solutionResult.solution();
             boolean feasible = validator.isFeasible(dataset, solution);
-            rows.add(new Row("NSGA_III", "PARETO_FRONT", index, frontSize,
+            rows.add(new Row("NSGA_III", "SUCCESS", "PARETO_FRONT", index, frontSize,
                     nsgaResult.finalPopulationSize(), nsgaResult.uniqueFinalPlacements(),
                     nsgaResult.uniqueFinalObjectiveVectors(), index - 1 == selectedIndex,
                     solutionResult.objectives(), feasible, nsgaElapsed, evolutionaryEvaluations,
@@ -118,10 +129,15 @@ public final class ComparisonExperimentMain {
             if (group.isEmpty()) continue;
             long feasible = group.stream().filter(Row::feasible).count();
             Row first = group.get(0);
-            System.out.printf(Locale.ROOT,
-                    "%-10s | solutions=%d | feasible=%d | objectiveEvaluations=%d | runtime=%.2f ms%n",
-                    algorithm, group.size(), feasible, first.objectiveEvaluations(), first.runtimeMs());
-            group.stream().filter(Row::selected).findFirst().ifPresent(ComparisonExperimentMain::printObjectives);
+            if (first.status().equals("HEURISTIC_FAILED")) {
+                System.out.printf(Locale.ROOT, "%-10s | FAILED | heuristic could not construct a complete placement | runtime=%.2f ms%n",
+                        algorithm, first.runtimeMs());
+            } else {
+                System.out.printf(Locale.ROOT,
+                        "%-10s | solutions=%d | feasible=%d | objectiveEvaluations=%d | runtime=%.2f ms%n",
+                        algorithm, group.size(), feasible, first.objectiveEvaluations(), first.runtimeMs());
+                group.stream().filter(Row::selected).findFirst().ifPresent(ComparisonExperimentMain::printObjectives);
+            }
         }
         System.out.printf("NSGA-III generations completed: %d/%d%n",
                 nsgaResult.generationsCompleted(), generations);
@@ -154,7 +170,7 @@ public final class ComparisonExperimentMain {
         for (int i = 0; i < front.size(); i++) {
             var result = front.get(i);
             PlacementSolution solution = result.solution();
-            rows.add(new Row(algorithm, "PARETO_FRONT", i + 1, front.size(),
+            rows.add(new Row(algorithm, "SUCCESS", "PARETO_FRONT", i + 1, front.size(),
                     finalPopulationSize, uniquePlacements, uniqueObjectiveVectors, i == selectedIndex,
                     result.objectives(), validator.isFeasible(dataset, solution), runtimeMs, evaluations,
                     generations, population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
@@ -197,7 +213,7 @@ public final class ComparisonExperimentMain {
         String solutionSetType = name.equals("PSO") ? "SINGLE_COMPROMISE_FROM_ARCHIVE"
                 : name.equals("MOEA_D") ? "SINGLE_COMPROMISE_FROM_POPULATION"
                 : "SINGLE_BASELINE";
-        rows.add(new Row(name, solutionSetType, 1, 1, 0, 0, 0, true, evaluator.evaluate(dataset, solution),
+        rows.add(new Row(name, "SUCCESS", solutionSetType, 1, 1, 0, 0, 0, true, evaluator.evaluate(dataset, solution),
                 validator.isFeasible(dataset, solution), runtimeMs, evaluations, generations,
                 population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
                 dataset.numberOfPms(), maxDistance));
@@ -214,15 +230,15 @@ public final class ComparisonExperimentMain {
     private static void writeCsv(Path path, List<Row> rows) throws IOException {
         if (path.getParent() != null) Files.createDirectories(path.getParent());
         try (BufferedWriter writer = Files.newBufferedWriter(path)) {
-            writer.write("algorithm,solution_set_type,solution_index,reported_set_size,final_population_size,unique_final_placements,"
+            writer.write("algorithm,status,solution_set_type,solution_index,reported_set_size,final_population_size,unique_final_placements,"
                     + "unique_final_objective_vectors,selected,active_pms,replica_distance,"
                     + "degradation_count,feasible,runtime_ms,objective_evaluations,generations,"
                     + "population_size,seed,primary_vms,replicas,physical_machines,max_distance,selection_policy\n");
             for (Row row : rows) {
                 ObjectiveValues v = row.objectives();
                 writer.write(String.format(Locale.ROOT,
-                        "%s,%s,%d,%d,%d,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%s,%s%n",
-                        row.algorithm(), row.solutionSetType(), row.solutionIndex(), row.reportedSetSize(),
+                        "%s,%s,%s,%d,%d,%d,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%s,%s%n",
+                        row.algorithm(), row.status(), row.solutionSetType(), row.solutionIndex(), row.reportedSetSize(),
                         row.finalPopulationSize(), row.uniqueFinalPlacements(), row.uniqueFinalObjectiveVectors(), row.selected(),
                         v.activePhysicalMachines(), v.totalReplicaDistance(),
                         v.performanceDegradationCount(), row.feasible(), row.runtimeMs(),
