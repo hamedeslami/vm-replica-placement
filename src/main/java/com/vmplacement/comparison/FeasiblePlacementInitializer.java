@@ -41,6 +41,9 @@ public final class FeasiblePlacementInitializer {
             }
         }
 
+        System.out.printf("Initializer: feasible baseline constructed for %d VMs on %d PMs.%n",
+                dataset.numberOfVms(), dataset.numberOfPms());
+
         ConstraintValidator validator = new ConstraintValidator();
         if (!validator.isFeasible(dataset, base)) {
             throw new IllegalStateException("Constructive initializer returned an infeasible seed placement: "
@@ -70,7 +73,12 @@ public final class FeasiblePlacementInitializer {
                 throw new IllegalStateException("Group diversification produced an infeasible initial individual.");
             }
             population.add(candidate);
+            if (individual % 4 == 0 || individual == populationSize - 1) {
+                System.out.printf("Initializer population: %d/%d individuals built.%n",
+                        individual + 1, populationSize);
+            }
         }
+        System.out.printf("Initializer completed: population=%d.%n", population.size());
         return List.copyOf(population);
     }
 
