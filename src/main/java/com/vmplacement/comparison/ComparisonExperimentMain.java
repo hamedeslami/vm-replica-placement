@@ -62,11 +62,15 @@ public final class ComparisonExperimentMain {
                 population, generations, seed);
 
         for (GreedyPlacementAlgorithms.Strategy strategy : GreedyPlacementAlgorithms.Strategy.values()) {
+            System.out.printf("%nStarting %s...%n", strategy);
             long start = System.nanoTime();
             try {
                 PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
-                addSingle(rows, strategy.name(), solution, millis(start), 0L, 0, 1,
+                double elapsed = millis(start);
+                addSingle(rows, strategy.name(), solution, elapsed, 0L, 0, 1,
                         seed, maxDistance, dataset, evaluator, validator);
+                System.out.printf(Locale.ROOT, "%-10s | SUCCESS | runtime=%.2f ms%n",
+                        strategy.name(), elapsed);
             } catch (IllegalStateException failure) {
                 double elapsed = millis(start);
                 rows.add(new Row(strategy.name(), "HEURISTIC_FAILED", "SINGLE_BASELINE", 0, 0,
@@ -79,22 +83,29 @@ public final class ComparisonExperimentMain {
             }
         }
 
+        System.out.println("%nStarting PSO...");
         long psoStart = System.nanoTime();
         MetaheuristicPlacementResult psoResult = MetaheuristicPlacementAlgorithms.psoResult(dataset, generations, population, seed);
         double psoElapsed = millis(psoStart);
+        System.out.printf(Locale.ROOT, "PSO completed | runtime=%.2f ms | front=%d%n",
+                psoElapsed, psoResult.paretoFront().size());
         addParetoRows(rows, "PSO", psoResult.paretoFront(), psoResult.finalPopulationSize(),
                 psoResult.uniqueFinalPlacements(), psoResult.uniqueFinalObjectiveVectors(), psoElapsed,
                 evolutionaryEvaluations, generations, population, seed, maxDistance, dataset, validator);
 
         int moeadPopulation = MetaheuristicPlacementAlgorithms.simplexWeights(population).length;
         long moeadEvaluations = (long) moeadPopulation * (generations + 1L);
+        System.out.println("%nStarting MOEA/D...");
         long moeadStart = System.nanoTime();
         MetaheuristicPlacementResult moeadResult = MetaheuristicPlacementAlgorithms.moeadResult(dataset, generations, population, seed);
         double moeadElapsed = millis(moeadStart);
+        System.out.printf(Locale.ROOT, "MOEA/D completed | runtime=%.2f ms | front=%d%n",
+                moeadElapsed, moeadResult.paretoFront().size());
         addParetoRows(rows, "MOEA_D", moeadResult.paretoFront(), moeadResult.finalPopulationSize(),
                 moeadResult.uniqueFinalPlacements(), moeadResult.uniqueFinalObjectiveVectors(), moeadElapsed,
                 moeadEvaluations, generations, moeadPopulation, seed, maxDistance, dataset, validator);
 
+        System.out.println("%nStarting NSGA-III...");
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
         long nsgaStart = System.nanoTime();
