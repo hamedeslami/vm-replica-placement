@@ -251,22 +251,33 @@ statistical comparison. The synthetic distance range and PM clock rates remain
 assumptions, and the authors' original dataset is unavailable.
 
 
-### Scenario 1 feasibility and greedy baselines
+### Strict replica hardware-superiority experiment (extension of paper Scenario 1)
 
-For the Scenario 1 experiment, a replica host must have RAM capacity, CPU-core
-capacity, and CPU clock rate greater than or equal to those of the primary
-host. The primary and its replica must not share a PM. These checks are enforced
-by `ConstraintValidator`, `SolutionRepair`, and the placement algorithms.
+The current experiment intentionally uses a stricter rule than Scenario 1 in
+the paper. A replica host must have RAM capacity, CPU-core capacity, and CPU
+clock rate each greater than or equal to the primary host, and at least one of
+the three specifications must be strictly greater. Equal hardware across all
+three dimensions is rejected. The primary and its replica must not share a PM.
+This rule is enforced by `ConstraintValidator`, `SolutionRepair`, the greedy
+baselines, the metaheuristic repair path, and the CloudSim pre-run validation.
 
-`DatasetGenerator` performs a local preflight: every primary/replica group must
-have at least one possible primary-host/replica-host combination. This does not
-prove global feasibility under aggregate PM capacity; the full placement must
-still pass `ConstraintValidator`.
+`DatasetGenerator` only assigns replicas to primary VMs for which the generated
+PM profiles contain at least one potentially valid strictly stronger host.
+It then performs a group-level preflight for every generated primary/replica
+group. This is not a proof of global feasibility under aggregate PM capacity;
+every completed placement must still pass `ConstraintValidator`.
+
+This strict rule is an explicit modeling extension and must not be reported as
+an exact reproduction of paper Scenario 1. It also makes the third objective,
+which counts replicas with a lower host CPU clock, identically zero for every
+feasible placement because the hard constraint already forbids a lower clock.
+Keep the objective in exported results for traceability, but interpret the
+effective optimization problem as having two varying objectives unless the
+hardware rule is changed.
 
 The First-Fit, Next-Fit, and Best-Fit implementations use deterministic,
-constrained-first group ordering and bounded backtracking when an earlier
-placement choice blocks a later group. Their PM ordering/selection rules remain
-distinct. Consequently, these should be described as backtracking-enhanced
-greedy baselines, not as exact reproductions of textbook implementations or
-of any paper pseudocode unless the paper's definitions are independently
-verified.
+constrained-first group ordering and atomic placement of each primary with its
+replicas. They may try alternate primary/replica hosts within the current
+group, but do not backtrack across previously committed groups. These are
+group-aware constructive heuristic variants, not canonical textbook
+implementations or exact reproductions of paper pseudocode.
