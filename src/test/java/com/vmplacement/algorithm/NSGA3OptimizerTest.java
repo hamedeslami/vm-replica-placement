@@ -36,6 +36,23 @@ class NSGA3OptimizerTest {
                 });
     }
 
+
+    @Test
+    void removesDuplicateObjectiveVectorsFromReportedParetoFront() {
+        ObjectiveValues objectives = new ObjectiveValues(3, 12.5, 0);
+        List<SolutionResult> candidates = List.of(
+                new SolutionResult(new PlacementSolution(new int[]{0, 1, 2, 3}), objectives),
+                new SolutionResult(new PlacementSolution(new int[]{1, 0, 3, 2}), objectives),
+                new SolutionResult(new PlacementSolution(new int[]{2, 3, 0, 1}), new ObjectiveValues(2, 15, 0))
+        );
+
+        List<SolutionResult> distinct = NSGA3Optimizer.distinctByObjectives(candidates);
+
+        assertEquals(2, distinct.size());
+        assertEquals(objectives, distinct.get(0).objectives());
+        assertEquals(new ObjectiveValues(2, 15, 0), distinct.get(1).objectives());
+    }
+
     @Test
     void returnsNonEmptyFeasibleParetoFront() {
         Dataset dataset = dataset();
@@ -44,6 +61,10 @@ class NSGA3OptimizerTest {
 
         assertFalse(result.paretoFront().isEmpty());
         assertEquals(8, result.generationsCompleted());
+        assertEquals(12, result.finalPopulationSize());
+        assertTrue(result.uniqueFinalPlacements() >= 1 && result.uniqueFinalPlacements() <= 12);
+        assertTrue(result.uniqueFinalObjectiveVectors() >= 1
+                && result.uniqueFinalObjectiveVectors() <= result.uniqueFinalPlacements());
         ConstraintValidator validator = new ConstraintValidator();
         for (SolutionResult item : result.paretoFront()) {
             assertTrue(validator.isFeasible(dataset, item.solution()));
