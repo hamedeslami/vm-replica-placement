@@ -82,6 +82,101 @@ public final class FeasiblePlacementInitializer {
         return List.copyOf(population);
     }
 
+    /**
+     * Applies bounded PSO updates at primary/replica-group granularity.
+     * Each donor group is adopted atomically only when all PM capacities and
+     * strict replica-host hardware constraints remain satisfied.
+     */
+    static PlacementSolution applyGroupUpdates(Dataset dataset, PlacementSolution current,
+                                                PlacementSolution personalBest, PlacementSolution leader,
+                                                PlacementSolution exploratory, Random random, int maxUpdates) {
+        if (current.size() != dataset.numberOfVms()
+                || personalBest.size() != dataset.numberOfVms()
+                || leader.size() != dataset.numberOfVms()
+                || exploratory.size() != dataset.numberOfVms()) {
+            throw new IllegalArgumentException("All PSO placements must match the dataset VM count");
+        }
+        List<VmReplicaMapping> mappings = dataset.replicaMappings();
+        if (mappings.isEmpty() || maxUpdates <= 0) return current.copy();
+
+        PlacementSolution updated = current.copy();
+        PlacementState state = new PlacementState(dataset, updated);
+        int[] order = new int[mappings.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        int updates = Math.min(maxUpdates, order.length);
+        for (int i = 0; i < updates; i++) {
+            int selected = i + random.nextInt(order.length - i);
+            int temporary = order[i];
+            order[i] = order[selected];
+            order[selected] = temporary;
+
+            double draw = random.nextDouble();
+            PlacementSolution donor = draw < 0.35 ? personalBest
+                    : draw < 0.90 ? leader : exploratory;
+            VmReplicaMapping mapping = mappings.get(order[i]);
+            if (!tryAdoptGroup(dataset, updated, mapping, donor, state)) {
+                // A failed attraction is skipped; never invoke a chromosome-wide repair.
+                PlacementSolution alternate = donor == personalBest ? leader : personalBest;
+                tryAdoptGroup(dataset, updated, mapping, alternate, state);
+            }
+        }
+        return updated;
+    }
+
+    private static boolean tryAdoptGroup(Dataset dataset, PlacementSolution target,
+                                         VmReplicaMapping mapping, PlacementSolution donor,
+                                         PlacementState state) {
+        int groupSize = mapping.replicaVmIds().size() + 1;
+        int[] ids = new int[groupSize];
+        int[] oldHosts = new int[groupSize];
+        int[] newHosts = new int[groupSize];
+        ids[0] = mapping.primaryVmId();
+        for (int i = 0; i < mapping.replicaVmIds().size(); i++) {
+            ids[i + 1] = mapping.replicaVmIds().get(i);
+        }
+        boolean changed = false;
+        for (int i = 0; i < groupSize; i++) {
+            oldHosts[i] = target.getHost(ids[i]);
+            newHosts[i] = donor.getHost(ids[i]);
+            if (oldHosts[i] != newHosts[i]) changed = true;
+        }
+        if (!changed) return false;
+
+        for (int i = 0; i < groupSize; i++) state.unassign(dataset, ids[i], oldHosts[i]);
+
+        int assigned = 0;
+        boolean feasible = true;
+        boolean[] usedHosts = new boolean[dataset.numberOfPms()];
+        for (int i = 0; i < groupSize; i++) {
+            int pmId = newHosts[i];
+            if (pmId < 0 || pmId >= dataset.numberOfPms() || usedHosts[pmId]
+                    || !state.canAssign(dataset, ids[i], pmId)) {
+                feasible = false;
+                break;
+            }
+            if (i > 0) {
+                int primaryPm = newHosts[0];
+                if (pmId == primaryPm || !ConstraintValidator.hardwareStrictlyStronger(
+                        dataset.pm(pmId), dataset.pm(primaryPm))) {
+                    feasible = false;
+                    break;
+                }
+            }
+            state.assign(dataset, ids[i], pmId);
+            usedHosts[pmId] = true;
+            assigned++;
+        }
+
+        if (feasible) {
+            for (int i = 0; i < groupSize; i++) target.setHost(ids[i], newHosts[i]);
+            return true;
+        }
+
+        for (int i = 0; i < assigned; i++) state.unassign(dataset, ids[i], newHosts[i]);
+        for (int i = 0; i < groupSize; i++) state.assign(dataset, ids[i], oldHosts[i]);
+        return false;
+    }
+
     private static boolean tryMoveGroup(Dataset dataset, PlacementSolution solution,
                                         VmReplicaMapping mapping, PlacementState state, Random random,
                                         boolean[] primaryTypesWithStrongerHost) {
