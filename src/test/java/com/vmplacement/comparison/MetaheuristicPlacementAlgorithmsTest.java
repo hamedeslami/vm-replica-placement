@@ -31,6 +31,20 @@ class MetaheuristicPlacementAlgorithmsTest {
     }
 
     @Test
+    void constructiveInitializerHandlesLargerDataset() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(200, 100, 0.25, 100.0, 20261226L));
+
+        var population = FeasiblePlacementInitializer.createPopulation(dataset, 4, 20261226L);
+        ConstraintValidator validator = new ConstraintValidator();
+
+        assertEquals(4, population.size());
+        for (PlacementSolution solution : population) {
+            assertTrue(validator.isFeasible(dataset, solution));
+        }
+    }
+
+    @Test
     void constructiveInitializerRejectsInvalidPopulationSize() {
         Dataset dataset = DatasetGenerator.generate(
                 new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
