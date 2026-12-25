@@ -14,17 +14,29 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
-/** Runs all six methods on one dataset and writes every reported solution to CSV. */
+/**
+ * Runs all six algorithms against one immutable dataset and exports a common
+ * row schema. Greedy methods are one-pass baselines; metaheuristics report
+ * their actual objective-evaluation budget separately.
+ */
 public final class ComparisonExperimentMain {
+    private static final String SELECTION_POLICY = "MIN_MAX_NORMALIZED_SUM";
     private ComparisonExperimentMain() {}
 
-    private record Row(String algorithm, int solutionIndex, ObjectiveValues objectives,
-                       boolean feasible, double runtimeMs) {}
+    private record Row(
+            String algorithm, int solutionIndex, int frontSize, boolean selected,
+            ObjectiveValues objectives, boolean feasible, double runtimeMs,
+            long objectiveEvaluations, int generations, int populationSize,
+            long seed, int primaryVms, int replicas, int physicalMachines, double maxDistance
+    ) {}
 
     public static void main(String[] args) throws IOException {
-        int generations = arg(args, 0, 4_000);
+        // Keep ordinary runs small. The 4,000-generation experiment must be explicit.
+        int generations = arg(args, 0, 100);
         int population = arg(args, 1, 25);
         long seed = args.length > 2 ? Long.parseLong(args[2]) : 42L;
         int primaryVms = arg(args, 3, 100);
@@ -32,11 +44,17 @@ public final class ComparisonExperimentMain {
         double maxDistance = args.length > 5 ? Double.parseDouble(args[5]) : 100.0;
         Path csv = Path.of(args.length > 6 ? args[6] : "comparison-results.csv");
 
+        if (generations < 1 || population < 4 || primaryVms < 1 || physicalMachines < 2
+                || !Double.isFinite(maxDistance) || maxDistance <= 0) {
+            throw new IllegalArgumentException("Invalid experiment configuration");
+        }
+
         Dataset dataset = DatasetGenerator.generate(new DatasetGenerator.Config(
                 primaryVms, physicalMachines, 0.25, maxDistance, seed));
         ObjectiveEvaluator evaluator = new ObjectiveEvaluator();
         ConstraintValidator validator = new ConstraintValidator();
         List<Row> rows = new ArrayList<>();
+        long evolutionaryEvaluations = (long) population * (generations + 1L);
 
         System.out.printf("Dataset: primary=%d, replicas=%d, totalVM=%d, PM=%d%n",
                 dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
@@ -47,17 +65,21 @@ public final class ComparisonExperimentMain {
         for (GreedyPlacementAlgorithms.Strategy strategy : GreedyPlacementAlgorithms.Strategy.values()) {
             long start = System.nanoTime();
             PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
-            double elapsed = millis(start);
-            add(rows, strategy.name(), 1, solution, elapsed, dataset, evaluator, validator);
+            addSingle(rows, strategy.name(), solution, millis(start), 1L, 0, 1,
+                    seed, dataset, evaluator, validator);
         }
 
         long psoStart = System.nanoTime();
         PlacementSolution pso = MetaheuristicPlacementAlgorithms.pso(dataset, generations, population, seed);
-        add(rows, "PSO", 1, pso, millis(psoStart), dataset, evaluator, validator);
+        addSingle(rows, "PSO", pso, millis(psoStart), evolutionaryEvaluations,
+                generations, population, seed, dataset, evaluator, validator);
 
+        int moeadPopulation = MetaheuristicPlacementAlgorithms.simplexWeights(population).length;
+        long moeadEvaluations = (long) moeadPopulation * (generations + 1L);
         long moeadStart = System.nanoTime();
         PlacementSolution moead = MetaheuristicPlacementAlgorithms.moead(dataset, generations, population, seed);
-        add(rows, "MOEA_D", 1, moead, millis(moeadStart), dataset, evaluator, validator);
+        addSingle(rows, "MOEA_D", moead, millis(moeadStart), moeadEvaluations,
+                generations, moeadPopulation, seed, dataset, evaluator, validator);
 
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
@@ -68,39 +90,83 @@ public final class ComparisonExperimentMain {
             }
         });
         double nsgaElapsed = millis(nsgaStart);
+        List<ObjectiveValues> frontObjectives = nsgaResult.paretoFront().stream()
+                .map(result -> result.objectives()).toList();
+        int selectedIndex = selectBalancedIndex(frontObjectives);
+        int frontSize = nsgaResult.paretoFront().size();
         int index = 1;
         for (var solutionResult : nsgaResult.paretoFront()) {
-            add(rows, "NSGA_III", index++, solutionResult.solution(),
-                    nsgaElapsed, dataset, evaluator, validator);
+            PlacementSolution solution = solutionResult.solution();
+            boolean feasible = validator.isFeasible(dataset, solution);
+            rows.add(new Row("NSGA_III", index, frontSize, index - 1 == selectedIndex,
+                    solutionResult.objectives(), feasible, nsgaElapsed, evolutionaryEvaluations,
+                    generations, population, seed, primaryVms, dataset.numberOfReplicas(),
+                    physicalMachines, maxDistance));
+            index++;
         }
 
         writeCsv(csv, rows);
-        System.out.println("\nComparison summary:");
+        System.out.println("\nComparison summary (runtime is total algorithm runtime):");
         for (String algorithm : List.of("FIRST_FIT", "NEXT_FIT", "BEST_FIT", "PSO", "MOEA_D", "NSGA_III")) {
             List<Row> group = rows.stream().filter(r -> r.algorithm().equals(algorithm)).toList();
             if (group.isEmpty()) continue;
-            long invalid = group.stream().filter(r -> !r.feasible()).count();
-            System.out.printf("%-10s | solutions=%d | feasible=%d | runtime(sum/first reported)=%,.2f ms%n",
-                    algorithm, group.size(), group.size() - invalid, group.get(0).runtimeMs());
-            if (!algorithm.equals("NSGA_III")) printObjectives(group.get(0));
+            long feasible = group.stream().filter(Row::feasible).count();
+            Row first = group.get(0);
+            System.out.printf(Locale.ROOT,
+                    "%-10s | solutions=%d | feasible=%d | objectiveEvaluations=%d | runtime=%.2f ms%n",
+                    algorithm, group.size(), feasible, first.objectiveEvaluations(), first.runtimeMs());
+            group.stream().filter(Row::selected).findFirst().ifPresent(ComparisonExperimentMain::printObjectives);
         }
         System.out.printf("NSGA-III generations completed: %d/%d%n",
                 nsgaResult.generationsCompleted(), generations);
+        System.out.println("NSGA-III selected solution policy: " + SELECTION_POLICY);
         System.out.println("CSV: " + csv.toAbsolutePath());
-        System.out.println("NOTE: PSO/MOEA-D are documented discrete adaptations; this is not an exact reproduction of the authors' implementations.");
+        System.out.println("NOTE: Greedy methods are one-pass baselines, not equal-budget evolutionary runs.");
+        System.out.println("NOTE: PSO/MOEA-D are discrete adaptations; they are not exact reproductions of the authors' implementations.");
     }
 
-    private static void add(List<Row> rows, String name, int index, PlacementSolution solution,
-                            double runtimeMs, Dataset dataset, ObjectiveEvaluator evaluator,
-                            ConstraintValidator validator) {
-        boolean feasible = validator.isFeasible(dataset, solution);
-        ObjectiveValues values = evaluator.evaluate(dataset, solution);
-        rows.add(new Row(name, index, values, feasible, runtimeMs));
+    static int selectBalancedIndex(List<ObjectiveValues> values) {
+        if (values == null || values.isEmpty()) throw new IllegalArgumentException("Objective list must not be empty");
+        double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (ObjectiveValues value : values) {
+            double[] objectives = value.toArray();
+            for (int k = 0; k < 3; k++) {
+                min[k] = Math.min(min[k], objectives[k]);
+                max[k] = Math.max(max[k], objectives[k]);
+            }
+        }
+        int best = 0;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < values.size(); i++) {
+            double[] objectives = values.get(i).toArray();
+            double score = 0;
+            for (int k = 0; k < 3; k++) {
+                double range = max[k] - min[k];
+                if (range > 1e-12) score += (objectives[k] - min[k]) / range;
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static void addSingle(List<Row> rows, String name, PlacementSolution solution,
+                                  double runtimeMs, long evaluations, int generations, int population,
+                                  long seed, Dataset dataset, ObjectiveEvaluator evaluator,
+                                  ConstraintValidator validator) {
+        rows.add(new Row(name, 1, 1, true, evaluator.evaluate(dataset, solution),
+                validator.isFeasible(dataset, solution), runtimeMs, evaluations, generations,
+                population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
+                dataset.numberOfPms(), Double.NaN));
     }
 
     private static void printObjectives(Row row) {
         ObjectiveValues v = row.objectives();
-        System.out.printf("  activePM=%.0f | replicaDistance=%.2f | degradation=%.0f | feasible=%s%n",
+        System.out.printf(Locale.ROOT,
+                "  selected: activePM=%.0f | replicaDistance=%.6f | degradation=%.0f | feasible=%s%n",
                 v.activePhysicalMachines(), v.totalReplicaDistance(),
                 v.performanceDegradationCount(), row.feasible());
     }
@@ -108,13 +174,20 @@ public final class ComparisonExperimentMain {
     private static void writeCsv(Path path, List<Row> rows) throws IOException {
         if (path.getParent() != null) Files.createDirectories(path.getParent());
         try (BufferedWriter writer = Files.newBufferedWriter(path)) {
-            writer.write("algorithm,solution_index,active_pms,replica_distance,degradation_count,feasible,runtime_ms\n");
+            writer.write("algorithm,solution_index,front_size,selected,active_pms,replica_distance,"
+                    + "degradation_count,feasible,runtime_ms,objective_evaluations,generations,"
+                    + "population_size,seed,primary_vms,replicas,physical_machines,max_distance,selection_policy\n");
             for (Row row : rows) {
                 ObjectiveValues v = row.objectives();
-                writer.write(String.format(java.util.Locale.ROOT, "%s,%d,%.0f,%.6f,%.0f,%s,%.3f%n",
-                        row.algorithm(), row.solutionIndex(), v.activePhysicalMachines(),
-                        v.totalReplicaDistance(), v.performanceDegradationCount(),
-                        row.feasible(), row.runtimeMs()));
+                writer.write(String.format(Locale.ROOT,
+                        "%s,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%d,%s,%s%n",
+                        row.algorithm(), row.solutionIndex(), row.frontSize(), row.selected(),
+                        v.activePhysicalMachines(), v.totalReplicaDistance(),
+                        v.performanceDegradationCount(), row.feasible(), row.runtimeMs(),
+                        row.objectiveEvaluations(), row.generations(), row.populationSize(),
+                        row.seed(), row.primaryVms(), row.replicas(), row.physicalMachines(),
+                        Double.isNaN(row.maxDistance()) ? "" : Double.toString(row.maxDistance()),
+                        row.algorithm().equals("NSGA_III") ? SELECTION_POLICY : "SINGLE_RETURNED_SOLUTION"));
             }
         }
     }
