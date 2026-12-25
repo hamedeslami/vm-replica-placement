@@ -29,8 +29,6 @@ public final class MetaheuristicPlacementAlgorithms {
             throw new IllegalArgumentException("PSO requires generations >= 0 and populationSize >= 2");
         }
         Random random = new Random(seed);
-        int n = d.numberOfVms();
-        int pmCount = d.numberOfPms();
         int[][] positions = new int[populationSize][];
         int[][] personalBest = new int[populationSize][];
         double[][] positionObjectives = new double[populationSize][];
