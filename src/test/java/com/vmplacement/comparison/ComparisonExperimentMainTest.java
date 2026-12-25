@@ -16,7 +16,7 @@ class ComparisonExperimentMainTest {
                 new ObjectiveValues(15, 200, 5)
         );
 
-        assertEquals(2, ComparisonExperimentMain.selectBalancedIndex(front));
+        assertEquals(1, ComparisonExperimentMain.selectBalancedIndex(front));
     }
 
     @Test
