@@ -107,7 +107,6 @@ public final class GreedyPlacementAlgorithms {
 
             int vmId = vmOrder[depth];
             if (!initialized[depth]) {
-                if (++search.nodes > search.budget) return false;
                 candidatesByDepth[depth] = orderedCandidates(dataset, vmId, strategy,
                         nextFitCursor[depth], state);
                 nextCandidate[depth] = 0;
@@ -117,6 +116,7 @@ public final class GreedyPlacementAlgorithms {
             boolean assigned = false;
             int[] candidates = candidatesByDepth[depth];
             while (nextCandidate[depth] < candidates.length) {
+                if (++search.nodes > search.budget) return false;
                 int candidatePm = candidates[nextCandidate[depth]++];
                 if (!isEligibleHost(dataset, vmId, primaryOfVm[depth], candidatePm, state)) continue;
                 if (!hasCapacity(dataset, vmId, candidatePm, state)) continue;
