@@ -101,7 +101,7 @@ public final class SolutionRepair {
                 int replicaPm = solution.getHost(replicaId);
                 if (replicaPm < 0 || replicaPm >= n || replicaPm == primaryPm
                         || (primaryPm >= 0 && primaryPm < n
-                        && !ConstraintValidator.hardwareAtLeast(dataset.pm(replicaPm), dataset.pm(primaryPm)))) {
+                        && !ConstraintValidator.hardwareStrictlyStronger(dataset.pm(replicaPm), dataset.pm(primaryPm)))) {
                     groupInvalid = true;
                 }
             }
@@ -134,7 +134,7 @@ public final class SolutionRepair {
                 continue;
             }
             if (primaryHost == pmId) continue;
-            if (primaryHost >= 0 && !ConstraintValidator.hardwareAtLeast(pm, dataset.pm(primaryHost))) continue;
+            if (primaryHost >= 0 && !ConstraintValidator.hardwareStrictlyStronger(pm, dataset.pm(primaryHost))) continue;
             if (primaryHost >= 0) {
                 double score = dataset.distance(pmId, primaryHost);
                 if (score < bestScore || (Double.compare(score, bestScore) == 0 && pmId < bestPm)) {
@@ -166,7 +166,7 @@ public final class SolutionRepair {
             for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
                 if (pmId == primaryPmId) continue;
                 PhysicalMachine candidate = dataset.pm(pmId);
-                if (ConstraintValidator.hardwareAtLeast(candidate, dataset.pm(primaryPmId))
+                if (ConstraintValidator.hardwareStrictlyStronger(candidate, dataset.pm(primaryPmId))
                         && candidate.ramCapacityMiB() >= replicaVm.ramRequiredMiB()
                         && candidate.cpuCapacityCores() >= replicaVm.cpuRequiredCores()) {
                     options++;
