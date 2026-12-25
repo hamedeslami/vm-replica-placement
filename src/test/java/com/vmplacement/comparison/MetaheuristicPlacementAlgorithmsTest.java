@@ -215,4 +215,55 @@ class MetaheuristicPlacementAlgorithmsTest {
                 () -> MetaheuristicPlacementAlgorithms.moead(dataset, 1, 2, 1L));
     }
 
+    @Test
+    void mopsoResultExposesFeasibleNonDominatedArchiveAndIsDeterministic() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+
+        MetaheuristicPlacementResult first = MetaheuristicPlacementAlgorithms.psoResult(dataset, 12, 16, 314L);
+        MetaheuristicPlacementResult second = MetaheuristicPlacementAlgorithms.psoResult(dataset, 12, 16, 314L);
+        ConstraintValidator validator = new ConstraintValidator();
+
+        assertFalse(first.paretoFront().isEmpty());
+        assertEquals(first.paretoFront().size(), second.paretoFront().size());
+        assertEquals(first.finalPopulationSize(), 16);
+        assertTrue(first.uniqueFinalPlacements() >= 1 && first.uniqueFinalPlacements() <= 16);
+        for (int i = 0; i < first.paretoFront().size(); i++) {
+            var a = first.paretoFront().get(i);
+            assertTrue(validator.isFeasible(dataset, a.solution()));
+            assertArrayEquals(a.solution().toArray(), second.paretoFront().get(i).solution().toArray());
+            for (int j = 0; j < first.paretoFront().size(); j++) {
+                if (i == j) continue;
+                assertTrue(MetaheuristicPlacementAlgorithms.dominance(
+                        first.paretoFront().get(j).objectives().toArray(),
+                        a.objectives().toArray()) >= 0,
+                        "Reported MOPSO archive must be non-dominated");
+            }
+        }
+    }
+
+    @Test
+    void moeadResultExposesFeasibleNonDominatedFinalPopulation() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+
+        MetaheuristicPlacementResult result = MetaheuristicPlacementAlgorithms.moeadResult(dataset, 10, 12, 271L);
+        ConstraintValidator validator = new ConstraintValidator();
+
+        assertFalse(result.paretoFront().isEmpty());
+        assertEquals(MetaheuristicPlacementAlgorithms.simplexWeights(12).length, result.finalPopulationSize());
+        assertTrue(result.uniqueFinalPlacements() >= 1);
+        for (int i = 0; i < result.paretoFront().size(); i++) {
+            var a = result.paretoFront().get(i);
+            assertTrue(validator.isFeasible(dataset, a.solution()));
+            for (int j = 0; j < result.paretoFront().size(); j++) {
+                if (i == j) continue;
+                assertTrue(MetaheuristicPlacementAlgorithms.dominance(
+                        result.paretoFront().get(j).objectives().toArray(),
+                        a.objectives().toArray()) >= 0,
+                        "Reported MOEA/D front must be non-dominated");
+            }
+        }
+    }
+
 }
