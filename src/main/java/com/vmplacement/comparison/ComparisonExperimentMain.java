@@ -30,7 +30,9 @@ public final class ComparisonExperimentMain {
             int finalPopulationSize, int uniqueFinalPlacements, int uniqueFinalObjectiveVectors, boolean selected,
             ObjectiveValues objectives, boolean feasible, double runtimeMs,
             long objectiveEvaluations, int generations, int populationSize,
-            long seed, int primaryVms, int replicas, int physicalMachines, double maxDistance
+            long seed, int primaryVms, int replicas, int physicalMachines, double maxDistance,
+            long repairAttempts, long repairFailures, long repairFallbacks,
+            long repairInvalidVmCount, long repairPmCandidatesExamined, long repairProfileBuilds
     ) {}
 
     public static void main(String[] args) throws IOException {
@@ -77,7 +79,7 @@ public final class ComparisonExperimentMain {
                         0, 0, 0, false,
                         new ObjectiveValues(Double.NaN, Double.NaN, Double.NaN), false, elapsed,
                         0L, 0, 1, seed, primaryVms, dataset.numberOfReplicas(),
-                        physicalMachines, maxDistance));
+                        physicalMachines, maxDistance, 0, 0, 0, 0, 0, 0));
                 System.out.printf(Locale.ROOT, "%-10s | FAILED | runtime=%.2f ms | %s%n",
                         strategy.name(), elapsed, failure.getMessage());
             }
@@ -108,13 +110,22 @@ public final class ComparisonExperimentMain {
         System.out.println("\nStarting NSGA-III...");
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
+        NSGA3Optimizer nsgaOptimizer = new NSGA3Optimizer(dataset, config);
         long nsgaStart = System.nanoTime();
-        var nsgaResult = new NSGA3Optimizer(dataset, config).optimize(completed -> {
-            if (completed % 500 == 0 || completed == generations) {
-                System.out.printf("NSGA-III progress: %d/%d%n", completed, generations);
+        var nsgaResult = nsgaOptimizer.optimize(completed -> {
+            int progressInterval = Math.max(1, generations / 10);
+            if (completed % progressInterval == 0 || completed == generations) {
+                System.out.printf("NSGA-III progress: %d/%d generations%n", completed, generations);
             }
         });
         double nsgaElapsed = millis(nsgaStart);
+        NSGA3Optimizer.RepairDiagnostics repairDiagnostics = nsgaOptimizer.repairDiagnostics();
+        System.out.printf(Locale.ROOT,
+                "NSGA-III repair diagnostics: attempts=%d | failed=%d | fallback=%d | invalidVMs=%d | "
+                        + "PM-candidates-examined=%d | profile-cache-builds=%d%n",
+                repairDiagnostics.repairCalls(), repairDiagnostics.failedRepairs(),
+                repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsReinserted(),
+                repairDiagnostics.pmCandidatesExamined(), repairDiagnostics.profileBuilds());
         List<com.vmplacement.algorithm.SolutionResult> reportedFront = nsgaResult.paretoFront();
         List<ObjectiveValues> frontObjectives = reportedFront.stream()
                 .map(result -> result.objectives()).toList();
@@ -129,7 +140,10 @@ public final class ComparisonExperimentMain {
                     nsgaResult.uniqueFinalObjectiveVectors(), index - 1 == selectedIndex,
                     solutionResult.objectives(), feasible, nsgaElapsed, evolutionaryEvaluations,
                     generations, population, seed, primaryVms, dataset.numberOfReplicas(),
-                    physicalMachines, maxDistance));
+                    physicalMachines, maxDistance,
+                    repairDiagnostics.repairCalls(), repairDiagnostics.failedRepairs(),
+                    repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsReinserted(),
+                    repairDiagnostics.pmCandidatesExamined(), repairDiagnostics.profileBuilds()));
             index++;
         }
 
@@ -185,7 +199,7 @@ public final class ComparisonExperimentMain {
                     finalPopulationSize, uniquePlacements, uniqueObjectiveVectors, i == selectedIndex,
                     result.objectives(), validator.isFeasible(dataset, solution), runtimeMs, evaluations,
                     generations, population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
-                    dataset.numberOfPms(), maxDistance));
+                    dataset.numberOfPms(), maxDistance, 0, 0, 0, 0, 0, 0));
         }
     }
 
@@ -227,7 +241,7 @@ public final class ComparisonExperimentMain {
         rows.add(new Row(name, "SUCCESS", solutionSetType, 1, 1, 0, 0, 0, true, evaluator.evaluate(dataset, solution),
                 validator.isFeasible(dataset, solution), runtimeMs, evaluations, generations,
                 population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
-                dataset.numberOfPms(), maxDistance));
+                dataset.numberOfPms(), maxDistance, 0, 0, 0, 0, 0, 0));
     }
 
     private static void printObjectives(Row row) {
@@ -244,7 +258,9 @@ public final class ComparisonExperimentMain {
             writer.write("algorithm,status,solution_set_type,solution_index,reported_set_size,final_population_size,unique_final_placements,"
                     + "unique_final_objective_vectors,selected,active_pms,replica_distance,"
                     + "degradation_count,feasible,runtime_ms,objective_evaluations,generations,"
-                    + "population_size,seed,primary_vms,replicas,physical_machines,max_distance,selection_policy\n");
+                    + "population_size,seed,primary_vms,replicas,physical_machines,max_distance,selection_policy,"
+                    + "repair_attempts,repair_failures,repair_fallbacks,repair_invalid_vm_count,"
+                    + "repair_pm_candidates_examined,repair_profile_builds\n");
             for (Row row : rows) {
                 ObjectiveValues v = row.objectives();
                 writer.write(String.format(Locale.ROOT,
@@ -256,7 +272,10 @@ public final class ComparisonExperimentMain {
                         row.objectiveEvaluations(), row.generations(), row.populationSize(),
                         row.seed(), row.primaryVms(), row.replicas(), row.physicalMachines(),
                         Double.isNaN(row.maxDistance()) ? "" : Double.toString(row.maxDistance()),
-                        selectionPolicy(row.algorithm())));
+                        selectionPolicy(row.algorithm()),
+                        row.repairAttempts(), row.repairFailures(), row.repairFallbacks(),
+                        row.repairInvalidVmCount(), row.repairPmCandidatesExamined(),
+                        row.repairProfileBuilds()));
             }
         }
     }
