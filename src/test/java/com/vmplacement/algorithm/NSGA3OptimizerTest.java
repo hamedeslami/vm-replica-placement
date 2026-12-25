@@ -70,7 +70,7 @@ class NSGA3OptimizerTest {
         assertEquals(12L * 8L, diagnostics.repairCalls());
         assertTrue(diagnostics.failedRepairs() >= diagnostics.fallbackPlacements());
         assertTrue(diagnostics.profileBuilds() <= 1);
-        assertTrue(diagnostics.invalidVmsReinserted() >= 0);
+        assertTrue(diagnostics.invalidVmsFlagged() >= 0);
         assertTrue(diagnostics.pmCandidatesExamined() >= 0);
 
         assertFalse(result.paretoFront().isEmpty());
