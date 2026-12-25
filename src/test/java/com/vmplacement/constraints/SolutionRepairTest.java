@@ -152,7 +152,7 @@ class SolutionRepairTest {
         assertEquals(2, statistics.repairCalls());
         assertEquals(0, statistics.failedRepairs());
         assertEquals(1, statistics.profileBuilds());
-        assertTrue(statistics.invalidVmsReinserted() > 0);
+        assertTrue(statistics.invalidVmsFlagged() > 0);
         assertTrue(statistics.pmCandidatesExamined() > 0);
     }
 }
