@@ -4,6 +4,8 @@ import com.vmplacement.objectives.ObjectiveValues;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -34,5 +36,37 @@ class ComparisonExperimentMainTest {
     void balancedSelectionRejectsEmptyFront() {
         assertThrows(IllegalArgumentException.class,
                 () -> ComparisonExperimentMain.selectBalancedIndex(List.of()));
+    }
+
+    @Test
+    void comparisonCsvIncludesRepairDiagnosticsAndConsistentColumnCounts() throws Exception {
+        Path csv = Files.createTempFile("vm-placement-comparison", ".csv");
+        try {
+            ComparisonExperimentMain.main(new String[]{
+                    "2", "4", "2026", "20", "50", "100", csv.toString()
+            });
+
+            List<String> lines = Files.readAllLines(csv);
+            assertTrue(lines.size() > 1);
+            String[] header = lines.get(0).split(",", -1);
+            assertTrue(List.of(header).contains("repair_attempts"));
+            assertTrue(List.of(header).contains("repair_pm_candidates_examined"));
+            assertTrue(List.of(header).contains("repair_profile_builds"));
+
+            for (int line = 1; line < lines.size(); line++) {
+                assertEquals(header.length, lines.get(line).split(",", -1).length,
+                        "CSV column count mismatch on line " + (line + 1));
+            }
+
+            String nsgaRow = lines.stream()
+                    .filter(value -> value.startsWith("NSGA_III,"))
+                    .findFirst()
+                    .orElseThrow();
+            String[] values = nsgaRow.split(",", -1);
+            assertEquals("2", values[15]);
+            assertEquals("8", values[23]);
+        } finally {
+            Files.deleteIfExists(csv);
+        }
     }
 }
