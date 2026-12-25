@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GreedyPlacementAlgorithmsTest {
     @Test
-    void allGreedyStrategiesProduceDeterministicFeasibleScenario1Placements() {
+    void allGreedyStrategiesProduceDeterministicStrictlyFeasiblePlacements() {
         Dataset dataset = DatasetGenerator.generate(
                 new DatasetGenerator.Config(20, 50, 0.25, 100.0, 2026L));
         ConstraintValidator validator = new ConstraintValidator();
