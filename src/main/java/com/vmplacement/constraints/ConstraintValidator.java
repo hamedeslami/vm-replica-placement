@@ -154,7 +154,10 @@ public final class ConstraintValidator {
         if (primary.isPresent() && solution.getHost(primary.getAsInt()) == pmId) return false;
 
         for (int replicaId : dataset.replicasOf(vmId)) {
-            if (solution.getHost(replicaId) == pmId) return false;
+            int replicaHost = solution.getHost(replicaId);
+            if (replicaHost == pmId) return false;
+            if (replicaHost >= 0 && replicaHost < dataset.numberOfPms()
+                    && !hardwareStrictlyStronger(dataset.pm(replicaHost), pm)) return false;
         }
 
         if (primary.isPresent()) {
