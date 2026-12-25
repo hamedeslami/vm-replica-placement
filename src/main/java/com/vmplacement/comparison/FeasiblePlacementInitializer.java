@@ -123,6 +123,54 @@ public final class FeasiblePlacementInitializer {
         return updated;
     }
 
+    /**
+     * MOEA/D variation at primary/replica-group granularity.
+     * Crossover adopts complete groups from the second neighborhood parent;
+     * mutation relocates a bounded number of complete groups. Every accepted
+     * operation preserves capacity and strict hardware constraints, so a
+     * chromosome-wide repair is not required.
+     */
+    static PlacementSolution createMoeadOffspring(Dataset dataset,
+                                                   PlacementSolution parentA,
+                                                   PlacementSolution parentB,
+                                                   Random random,
+                                                   int crossoverGroupCount,
+                                                   int mutationGroupCount,
+                                                   boolean[] primaryTypesWithStrongerHost) {
+        if (parentA.size() != dataset.numberOfVms() || parentB.size() != dataset.numberOfVms()) {
+            throw new IllegalArgumentException("MOEA/D parents must match the dataset VM count");
+        }
+        if (crossoverGroupCount < 0 || mutationGroupCount < 0) {
+            throw new IllegalArgumentException("Group variation counts must not be negative");
+        }
+
+        PlacementSolution child = parentA.copy();
+        List<VmReplicaMapping> mappings = dataset.replicaMappings();
+        if (mappings.isEmpty()) return child;
+
+        PlacementState state = new PlacementState(dataset, child);
+        int[] order = new int[mappings.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        for (int i = order.length - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int temporary = order[i];
+            order[i] = order[j];
+            order[j] = temporary;
+        }
+
+        int crossoverCount = Math.min(crossoverGroupCount, order.length);
+        for (int i = 0; i < crossoverCount; i++) {
+            tryAdoptGroup(dataset, child, mappings.get(order[i]), parentB, state);
+        }
+
+        int mutationCount = Math.min(mutationGroupCount, order.length - crossoverCount);
+        for (int i = 0; i < mutationCount; i++) {
+            tryMoveGroup(dataset, child, mappings.get(order[crossoverCount + i]),
+                    state, random, primaryTypesWithStrongerHost);
+        }
+        return child;
+    }
+
     private static boolean tryAdoptGroup(Dataset dataset, PlacementSolution target,
                                          VmReplicaMapping mapping, PlacementSolution donor,
                                          PlacementState state) {
@@ -242,7 +290,7 @@ public final class FeasiblePlacementInitializer {
         return false;
     }
 
-    private static boolean[] findEligiblePrimaryTypes(Dataset dataset) {
+    static boolean[] findEligiblePrimaryTypes(Dataset dataset) {
         int maxType = dataset.physicalMachines().stream().mapToInt(PhysicalMachine::type).max().orElse(0);
         boolean[] eligible = new boolean[maxType + 1];
         boolean[] checked = new boolean[maxType + 1];
