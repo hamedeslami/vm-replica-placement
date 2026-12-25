@@ -68,6 +68,11 @@ public final class GreedyPlacementAlgorithms {
         int primaryId = order.get(groupIndex);
         for (int primaryPm : orderedCandidates(dataset, primaryId, strategy, nextFitCursor, state)) {
             if (!hasCapacity(dataset, primaryId, primaryPm, state)) continue;
+
+            // Snapshot the complete placement state. A replica group may be placed
+            // successfully, while a later primary group fails; in that case every
+            // assignment and capacity counter from this branch must be rolled back.
+            State snapshot = new State(state.hosts.clone(), state.ramUsed.clone(), state.cpuUsed.clone());
             assign(dataset, primaryId, primaryPm, state);
 
             int replicaCursor = strategy == Strategy.NEXT_FIT
@@ -82,7 +87,9 @@ public final class GreedyPlacementAlgorithms {
                     return true;
                 }
             }
-            unassign(dataset, primaryId, primaryPm, state);
+            System.arraycopy(snapshot.hosts, 0, state.hosts, 0, state.hosts.length);
+            System.arraycopy(snapshot.ramUsed, 0, state.ramUsed, 0, state.ramUsed.length);
+            System.arraycopy(snapshot.cpuUsed, 0, state.cpuUsed, 0, state.cpuUsed.length);
             if (search.nodes > search.budget) return false;
         }
         return false;
