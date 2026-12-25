@@ -2,6 +2,7 @@ package com.vmplacement.algorithm;
 
 import com.vmplacement.constraints.ConstraintValidator;
 import com.vmplacement.model.*;
+import com.vmplacement.objectives.ObjectiveValues;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
