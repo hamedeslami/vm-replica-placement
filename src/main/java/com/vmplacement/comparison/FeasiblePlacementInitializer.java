@@ -140,8 +140,9 @@ public final class FeasiblePlacementInitializer {
     }
 
     private static boolean[] findEligiblePrimaryTypes(Dataset dataset) {
-        boolean[] eligible = new boolean[6];
-        boolean[] checked = new boolean[6];
+        int maxType = dataset.physicalMachines().stream().mapToInt(PhysicalMachine::type).max().orElse(0);
+        boolean[] eligible = new boolean[maxType + 1];
+        boolean[] checked = new boolean[maxType + 1];
         for (PhysicalMachine primary : dataset.physicalMachines()) {
             int type = primary.type();
             if (checked[type]) continue;
