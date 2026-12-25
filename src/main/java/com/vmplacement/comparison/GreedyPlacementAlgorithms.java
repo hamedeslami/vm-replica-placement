@@ -14,10 +14,11 @@ import java.util.List;
 /**
  * Deterministic constructive baselines for Scenario 1.
  *
- * All three strategies share the same constrained-first VM-group order and a
- * bounded backtracking mechanism. Their PM selection rules remain distinct:
- * First-Fit (ascending PM id), Next-Fit (cyclic scan), and Best-Fit (least
- * normalized residual RAM+CPU capacity).
+ * The search is an iterative depth-first backtracking traversal over VM
+ * assignments. It uses explicit per-depth frames, so neither the number of
+ * primary groups nor the number of replicas consumes JVM call-stack space.
+ * Search state is changed and undone in-place; full placement/capacity arrays
+ * are never cloned for backtracking.
  */
 public final class GreedyPlacementAlgorithms {
     private static final long DEFAULT_SEARCH_BUDGET = 1_000_000L;
@@ -30,21 +31,43 @@ public final class GreedyPlacementAlgorithms {
         if (dataset == null || strategy == null) {
             throw new IllegalArgumentException("Dataset and strategy are required");
         }
+
+        int vmCount = dataset.numberOfVms();
         int pmCount = dataset.numberOfPms();
-        int[] hosts = new int[dataset.numberOfVms()];
+        int primaryCount = dataset.numberOfPrimaryVms();
+
+        int[] hosts = new int[vmCount];
         Arrays.fill(hosts, -1);
         State state = new State(hosts, new long[pmCount], new int[pmCount]);
 
-        List<Integer> primaryOrder = new ArrayList<>();
-        for (int id = 0; id < dataset.numberOfPrimaryVms(); id++) primaryOrder.add(id);
+        List<Integer> primaryOrder = new ArrayList<>(primaryCount);
+        for (int id = 0; id < primaryCount; id++) primaryOrder.add(id);
         primaryOrder.sort(Comparator
                 .comparingInt((Integer id) -> dataset.replicasOf(id).size()).reversed()
-                .thenComparing(Comparator.comparingLong((Integer id) -> dataset.vm(id).ramRequiredMiB()).reversed())
-                .thenComparing(Comparator.comparingInt((Integer id) -> dataset.vm(id).cpuRequiredCores()).reversed())
+                .thenComparing(Comparator.comparingLong(
+                        (Integer id) -> dataset.vm(id).ramRequiredMiB()).reversed())
+                .thenComparing(Comparator.comparingInt(
+                        (Integer id) -> dataset.vm(id).cpuRequiredCores()).reversed())
                 .thenComparingInt(Integer::intValue));
 
+        int[] vmOrder = new int[vmCount];
+        int[] primaryOfVm = new int[vmCount];
+        int offset = 0;
+        for (int primaryId : primaryOrder) {
+            vmOrder[offset] = primaryId;
+            primaryOfVm[offset++] = primaryId;
+            for (int replicaId : dataset.replicasOf(primaryId)) {
+                vmOrder[offset] = replicaId;
+                primaryOfVm[offset++] = primaryId;
+            }
+        }
+        if (offset != vmCount) {
+            throw new IllegalStateException("Primary/replica groups do not cover the dataset VM set: "
+                    + offset + " of " + vmCount);
+        }
+
         Search search = new Search(DEFAULT_SEARCH_BUDGET);
-        boolean placed = placeGroups(dataset, strategy, primaryOrder, 0, 0, state, search);
+        boolean placed = placeAllVmsIteratively(dataset, strategy, vmOrder, primaryOfVm, state, search);
         if (!placed) {
             throw new IllegalStateException(strategy + " could not find a feasible placement under Scenario 1. "
                     + "Search nodes=" + search.nodes + ", budget=" + search.budget
@@ -61,92 +84,107 @@ public final class GreedyPlacementAlgorithms {
     }
 
     /**
-     * Iterative group placement. Each primary and its replicas are treated as an
-     * atomic group, but the algorithm does not recursively revisit earlier
-     * primary groups. This keeps the greedy baselines bounded in stack usage at
-     * paper scale; only the usually small replica list uses local backtracking.
+     * Iterative DFS over the ordered primary/replica variables.
+     *
+     * Each depth owns its candidate cursor. On a dead end, the previous
+     * assignment is undone and that depth resumes at its next candidate.
+     * Descendant frames are reinitialized after every backtrack.
      */
-    private static boolean placeGroups(Dataset dataset, Strategy strategy, List<Integer> order,
-                                       int groupIndex, int nextFitCursor, State state, Search search) {
-        int cursor = nextFitCursor;
+    private static boolean placeAllVmsIteratively(Dataset dataset, Strategy strategy,
+                                                   int[] vmOrder, int[] primaryOfVm,
+                                                   State state, Search search) {
+        int depthCount = vmOrder.length;
+        int pmCount = dataset.numberOfPms();
 
-        for (int i = groupIndex; i < order.size(); i++) {
-            if (++search.nodes > search.budget) return false;
+        int[][] candidatesByDepth = new int[depthCount][];
+        int[] nextCandidate = new int[depthCount];
+        int[] nextFitCursor = new int[depthCount];
+        boolean[] initialized = new boolean[depthCount];
 
-            int primaryId = order.get(i);
-            boolean groupPlaced = false;
+        int depth = 0;
+        while (depth >= 0) {
+            if (depth == depthCount) return true;
 
-            for (int primaryPm : orderedCandidates(dataset, primaryId, strategy, cursor, state)) {
-                if (!hasCapacity(dataset, primaryId, primaryPm, state)) continue;
-
-                assign(dataset, primaryId, primaryPm, state);
-
-                int replicaCursor = strategy == Strategy.NEXT_FIT
-                        ? (primaryPm + 1) % dataset.numberOfPms() : 0;
-                int[] lastReplicaPm = {-1};
-                boolean replicasPlaced = placeReplicas(dataset, strategy,
-                        dataset.replicasOf(primaryId), 0, primaryPm, replicaCursor,
-                        state, lastReplicaPm, search);
-
-                if (replicasPlaced) {
-                    if (strategy == Strategy.NEXT_FIT) {
-                        int lastPm = lastReplicaPm[0] >= 0 ? lastReplicaPm[0] : primaryPm;
-                        cursor = (lastPm + 1) % dataset.numberOfPms();
-                    }
-                    groupPlaced = true;
-                    break;
-                }
-
-                // placeReplicas rolls back its own partial assignments.
-                unassign(dataset, primaryId, primaryPm, state);
-                if (search.nodes > search.budget) return false;
+            int vmId = vmOrder[depth];
+            if (!initialized[depth]) {
+                if (++search.nodes > search.budget) return false;
+                candidatesByDepth[depth] = orderedCandidates(dataset, vmId, strategy,
+                        nextFitCursor[depth], state);
+                nextCandidate[depth] = 0;
+                initialized[depth] = true;
             }
 
-            // A constructive greedy baseline may fail on a fragmented dataset.
-            // It must report that honestly rather than performing exponential
-            // cross-group search that makes large experiments impractical.
-            if (!groupPlaced) return false;
-        }
-        return true;
-    }
+            boolean assigned = false;
+            int[] candidates = candidatesByDepth[depth];
+            while (nextCandidate[depth] < candidates.length) {
+                int candidatePm = candidates[nextCandidate[depth]++];
+                if (!isEligibleHost(dataset, vmId, primaryOfVm[depth], candidatePm, state)) continue;
+                if (!hasCapacity(dataset, vmId, candidatePm, state)) continue;
 
-    private static boolean placeReplicas(Dataset dataset, Strategy strategy, List<Integer> replicas,
-                                         int index, int primaryPm, int cursor, State state,
-                                         int[] lastReplicaPm, Search search) {
-        if (index == replicas.size()) return true;
-        if (++search.nodes > search.budget) return false;
+                assign(dataset, vmId, candidatePm, state);
+                int nextDepth = depth + 1;
+                if (nextDepth < depthCount) {
+                    nextFitCursor[nextDepth] = strategy == Strategy.NEXT_FIT
+                            ? (candidatePm + 1) % pmCount : nextFitCursor[depth];
+                    initialized[nextDepth] = false;
+                    candidatesByDepth[nextDepth] = null;
+                }
+                depth = nextDepth;
+                assigned = true;
+                break;
+            }
 
-        int replicaId = replicas.get(index);
-        for (int candidatePm : orderedCandidates(dataset, replicaId, strategy, cursor, state)) {
-            if (candidatePm == primaryPm || !ConstraintValidator.hardwareAtLeast(
-                    dataset.pm(candidatePm), dataset.pm(primaryPm))) continue;
-            if (!hasCapacity(dataset, replicaId, candidatePm, state)) continue;
-            assign(dataset, replicaId, candidatePm, state);
-            int previousLast = lastReplicaPm[0];
-            lastReplicaPm[0] = candidatePm;
-            int nextCursor = strategy == Strategy.NEXT_FIT
-                    ? (candidatePm + 1) % dataset.numberOfPms() : cursor;
-            if (placeReplicas(dataset, strategy, replicas, index + 1, primaryPm,
-                    nextCursor, state, lastReplicaPm, search)) return true;
-            lastReplicaPm[0] = previousLast;
-            unassign(dataset, replicaId, candidatePm, state);
-            if (search.nodes > search.budget) return false;
+            if (assigned) continue;
+
+            initialized[depth] = false;
+            candidatesByDepth[depth] = null;
+            if (depth == 0) return false;
+
+            depth--;
+            int previousVmId = vmOrder[depth];
+            int previousPmId = state.hosts[previousVmId];
+            if (previousPmId < 0) {
+                throw new IllegalStateException("Backtracking reached an unassigned VM at depth " + depth);
+            }
+            unassign(dataset, previousVmId, previousPmId, state);
+            // Keep the parent frame initialized with its advanced candidate index.
         }
         return false;
     }
 
-    private static List<Integer> orderedCandidates(Dataset dataset, int vmId, Strategy strategy,
-                                                    int cursor, State state) {
+    private static boolean isEligibleHost(Dataset dataset, int vmId, int primaryId,
+                                          int candidatePm, State state) {
+        if (vmId == primaryId) return true;
+
+        int primaryPm = state.hosts[primaryId];
+        if (primaryPm < 0 || candidatePm == primaryPm) return false;
+        if (!ConstraintValidator.hardwareAtLeast(dataset.pm(candidatePm), dataset.pm(primaryPm))) {
+            return false;
+        }
+
+        // Replicas belonging to the same primary must occupy distinct PMs.
+        for (int siblingReplicaId : dataset.replicasOf(primaryId)) {
+            if (siblingReplicaId != vmId && state.hosts[siblingReplicaId] == candidatePm) return false;
+        }
+        return true;
+    }
+
+    private static int[] orderedCandidates(Dataset dataset, int vmId, Strategy strategy,
+                                           int cursor, State state) {
         int pmCount = dataset.numberOfPms();
         int start = strategy == Strategy.NEXT_FIT ? Math.floorMod(cursor, pmCount) : 0;
-        List<Integer> candidates = new ArrayList<>(pmCount);
-        for (int offset = 0; offset < pmCount; offset++) candidates.add((start + offset) % pmCount);
+        Integer[] boxed = new Integer[pmCount];
+        for (int offset = 0; offset < pmCount; offset++) boxed[offset] = (start + offset) % pmCount;
+
         if (strategy == Strategy.BEST_FIT) {
-            candidates.sort(Comparator
+            Arrays.sort(boxed, Comparator
                     .comparingDouble((Integer pmId) -> residualCapacityScore(dataset, vmId, pmId, state))
                     .thenComparingInt(Integer::intValue));
         }
-        return candidates;
+
+        int[] result = new int[pmCount];
+        for (int i = 0; i < pmCount; i++) result[i] = boxed[i];
+        return result;
     }
 
     private static double residualCapacityScore(Dataset dataset, int vmId, int pmId, State state) {
@@ -185,6 +223,7 @@ public final class GreedyPlacementAlgorithms {
         private final int[] hosts;
         private final long[] ramUsed;
         private final int[] cpuUsed;
+
         private State(int[] hosts, long[] ramUsed, int[] cpuUsed) {
             this.hosts = hosts;
             this.ramUsed = ramUsed;
@@ -195,6 +234,7 @@ public final class GreedyPlacementAlgorithms {
     private static final class Search {
         private final long budget;
         private long nodes;
+
         private Search(long budget) { this.budget = budget; }
     }
 }
