@@ -20,7 +20,7 @@ public final class MetaheuristicPlacementAlgorithms {
      * The archive contains only feasible, mutually non-dominated solutions.
      */
     public static PlacementSolution pso(Dataset d,int generations,int populationSize,long seed) {
-        return selectBalancedCompromise(psoResult(d, generations, populationSize, seed).paretoFront()).solution();
+        return selectBalancedSolutionFront(psoResult(d, generations, populationSize, seed).paretoFront()).solution();
     }
 
     /** Runs MOPSO and returns its complete bounded external non-dominated archive. */
@@ -169,7 +169,7 @@ public final class MetaheuristicPlacementAlgorithms {
         return distances;
     }
 
-    static SolutionResult selectBalancedCompromise(List<SolutionResult> front) {
+    static SolutionResult selectBalancedSolutionFront(List<SolutionResult> front) {
         if (front == null || front.isEmpty()) throw new IllegalArgumentException("Pareto front must not be empty");
         double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
         double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
@@ -197,8 +197,6 @@ public final class MetaheuristicPlacementAlgorithms {
         for (SolutionResult c : candidates) if (distinct.stream().noneMatch(x -> objectivesEquivalent(x.objectives().toArray(),c.objectives().toArray()))) distinct.add(c);
         return List.copyOf(distinct);
     }
-    private static boolean objectivesEquivalent(double[] a,double[] b) { for(int i=0;i<3;i++) if(Math.abs(a[i]-b[i])>1e-9) return false; return true; }
-
     private static ArchiveEntry selectBalancedCompromise(List<ArchiveEntry> archive) {
         double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
         double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
@@ -234,7 +232,7 @@ public final class MetaheuristicPlacementAlgorithms {
      * aggregation to avoid distance/PM-count scale domination.
      */
     public static PlacementSolution moead(Dataset d, int generations, int populationSize, long seed) {
-        return selectBalancedCompromise(moeadResult(d, generations, populationSize, seed).paretoFront()).solution();
+        return selectBalancedSolutionFront(moeadResult(d, generations, populationSize, seed).paretoFront()).solution();
     }
 
     /** Runs MOEA/D and extracts the non-dominated subset of its final subproblem population. */
