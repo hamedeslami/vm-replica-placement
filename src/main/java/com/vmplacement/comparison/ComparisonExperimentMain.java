@@ -72,7 +72,7 @@ public final class ComparisonExperimentMain {
         long psoStart = System.nanoTime();
         PlacementSolution pso = MetaheuristicPlacementAlgorithms.pso(dataset, generations, population, seed);
         addSingle(rows, "PSO", pso, millis(psoStart), evolutionaryEvaluations,
-                generations, population, seed, dataset, evaluator, validator);
+                generations, population, seed, maxDistance, dataset, evaluator, validator);
 
         int moeadPopulation = MetaheuristicPlacementAlgorithms.simplexWeights(population).length;
         long moeadEvaluations = (long) moeadPopulation * (generations + 1L);
