@@ -14,30 +14,160 @@ public final class MetaheuristicPlacementAlgorithms {
     private static final ConstraintValidator VALIDATOR=new ConstraintValidator();
     private static final SolutionRepair REPAIR=new SolutionRepair(VALIDATOR);
 
+    /**
+     * Discrete MOPSO for categorical VM-to-PM assignments.
+     * The archive contains only feasible, mutually non-dominated solutions.
+     */
     public static PlacementSolution pso(Dataset d,int generations,int populationSize,long seed) {
-        Random random=new Random(seed); int n=d.numberOfVms(), pmCount=d.numberOfPms();
-        int[][] x=new int[populationSize][n], pbest=new int[populationSize][n];
-        double[][] velocity=new double[populationSize][n]; double[] pbestScore=new double[populationSize];
-        double[][] weights=new double[populationSize][3];
-        for(int i=0;i<populationSize;i++) {
-            weights[i]=new double[]{1.0/3,1.0/3,1.0/3}; x[i]=randomFeasible(d,random).toArray(); pbest[i]=x[i].clone();
-            pbestScore[i]=scalar(EVAL.evaluate(d,new PlacementSolution(x[i])).toArray(),weights[i]);
+        if (generations < 0 || populationSize < 2) {
+            throw new IllegalArgumentException("PSO requires generations >= 0 and populationSize >= 2");
         }
-        for(int gen=0;gen<generations;gen++) {
-            int leader=bestIndex(pbestScore,random);
-            for(int i=0;i<populationSize;i++) {
-                for(int g=0;g<n;g++) {
-                    velocity[i][g]=0.45*velocity[i][g]+1.4*random.nextDouble()*(pbest[i][g]-x[i][g])
-                            +1.4*random.nextDouble()*(x[leader][g]-x[i][g]);
-                    x[i][g]=Math.max(0,Math.min(pmCount-1,(int)Math.round(x[i][g]+velocity[i][g])));
+        Random random = new Random(seed);
+        int n = d.numberOfVms();
+        int pmCount = d.numberOfPms();
+        int[][] positions = new int[populationSize][];
+        int[][] personalBest = new int[populationSize][];
+        double[][] personalBestObjectives = new double[populationSize][];
+        List<ArchiveEntry> archive = new ArrayList<>();
+        int archiveCapacity = Math.max(50, populationSize * 4);
+
+        for (int i = 0; i < populationSize; i++) {
+            PlacementSolution initial = randomFeasible(d, random);
+            positions[i] = initial.toArray();
+            personalBest[i] = initial.toArray();
+            personalBestObjectives[i] = EVAL.evaluate(d, initial).toArray();
+            addToArchive(archive, initial, personalBestObjectives[i], archiveCapacity);
+        }
+
+        for (int generation = 0; generation < generations; generation++) {
+            for (int i = 0; i < populationSize; i++) {
+                ArchiveEntry leader = selectLeader(archive, random);
+                int[] next = positions[i].clone();
+
+                for (int gene = 0; gene < n; gene++) {
+                    // Categorical analogue of cognitive and social attraction.
+                    if (random.nextDouble() < 0.35) next[gene] = personalBest[i][gene];
+                    if (random.nextDouble() < 0.55) next[gene] = leader.solution().getHost(gene);
+                    if (random.nextDouble() < Math.max(1.0 / n, 0.01)) {
+                        next[gene] = random.nextInt(pmCount);
+                    }
                 }
-                PlacementSolution repaired=repairOrRandom(d,new PlacementSolution(x[i]),random); x[i]=repaired.toArray();
-                double score=scalar(EVAL.evaluate(d,repaired).toArray(),weights[i]);
-                if(score<pbestScore[i]) {pbestScore[i]=score;pbest[i]=x[i].clone();}
+
+                PlacementSolution candidate = repairOrRandom(d, new PlacementSolution(next), random);
+                positions[i] = candidate.toArray();
+                double[] objectives = EVAL.evaluate(d, candidate).toArray();
+                addToArchive(archive, candidate, objectives, archiveCapacity);
+
+                int relation = dominance(objectives, personalBestObjectives[i]);
+                if (relation < 0 || (relation == 0 && random.nextBoolean())) {
+                    personalBest[i] = candidate.toArray();
+                    personalBestObjectives[i] = objectives.clone();
+                }
             }
         }
-        // Return best scalarized personal-best particle; report its original three objectives separately.
-        int best=bestIndex(pbestScore,random); return new PlacementSolution(pbest[best]);
+
+        if (archive.isEmpty()) throw new IllegalStateException("MOPSO archive is empty");
+        // Preserve the existing single-solution comparison API. The complete
+        // Pareto archive is used internally; this returns a balanced compromise.
+        return selectBalancedCompromise(archive).solution().copy();
+    }
+
+    private record ArchiveEntry(PlacementSolution solution, double[] objectives) {}
+
+    /** -1 means a dominates b, +1 means b dominates a, 0 means incomparable/equal. */
+    private static int dominance(double[] a, double[] b) {
+        boolean aBetter = false, bBetter = false;
+        for (int i = 0; i < 3; i++) {
+            if (a[i] < b[i] - 1e-9) aBetter = true;
+            else if (b[i] < a[i] - 1e-9) bBetter = true;
+        }
+        if (aBetter && !bBetter) return -1;
+        if (bBetter && !aBetter) return 1;
+        return 0;
+    }
+
+    private static void addToArchive(List<ArchiveEntry> archive, PlacementSolution solution,
+                                     double[] objectives, int capacity) {
+        for (ArchiveEntry entry : archive) {
+            if (Arrays.equals(entry.solution().toArray(), solution.toArray())) return;
+            if (dominance(entry.objectives(), objectives) < 0) return;
+        }
+        archive.removeIf(entry -> dominance(objectives, entry.objectives()) < 0);
+        archive.add(new ArchiveEntry(solution.copy(), objectives.clone()));
+        while (archive.size() > capacity) archive.remove(leastCrowdedIndex(archive));
+    }
+
+    private static ArchiveEntry selectLeader(List<ArchiveEntry> archive, Random random) {
+        if (archive.size() == 1) return archive.get(0);
+        double[] crowding = crowdingDistances(archive);
+        int a = random.nextInt(archive.size());
+        int b = random.nextInt(archive.size());
+        if (crowding[a] > crowding[b]) return archive.get(a);
+        if (crowding[b] > crowding[a]) return archive.get(b);
+        return archive.get(random.nextBoolean() ? a : b);
+    }
+
+    private static int leastCrowdedIndex(List<ArchiveEntry> archive) {
+        double[] crowding = crowdingDistances(archive);
+        int worst = 0;
+        for (int i = 1; i < crowding.length; i++) {
+            if (crowding[i] < crowding[worst]) worst = i;
+        }
+        return worst;
+    }
+
+    private static double[] crowdingDistances(List<ArchiveEntry> entries) {
+        int size = entries.size();
+        double[] distances = new double[size];
+        if (size <= 2) {
+            Arrays.fill(distances, Double.POSITIVE_INFINITY);
+            return distances;
+        }
+        for (int objective = 0; objective < 3; objective++) {
+            final int k = objective;
+            List<Integer> order = new ArrayList<>();
+            for (int i = 0; i < size; i++) order.add(i);
+            order.sort(Comparator.comparingDouble(i -> entries.get(i).objectives()[k]));
+            double min = entries.get(order.get(0)).objectives()[k];
+            double max = entries.get(order.get(size - 1)).objectives()[k];
+            distances[order.get(0)] = Double.POSITIVE_INFINITY;
+            distances[order.get(size - 1)] = Double.POSITIVE_INFINITY;
+            if (max - min <= 1e-12) continue;
+            for (int p = 1; p < size - 1; p++) {
+                int index = order.get(p);
+                if (!Double.isInfinite(distances[index])) {
+                    double previous = entries.get(order.get(p - 1)).objectives()[k];
+                    double next = entries.get(order.get(p + 1)).objectives()[k];
+                    distances[index] += (next - previous) / (max - min);
+                }
+            }
+        }
+        return distances;
+    }
+
+    private static ArchiveEntry selectBalancedCompromise(List<ArchiveEntry> archive) {
+        double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (ArchiveEntry entry : archive) {
+            for (int k = 0; k < 3; k++) {
+                min[k] = Math.min(min[k], entry.objectives()[k]);
+                max[k] = Math.max(max[k], entry.objectives()[k]);
+            }
+        }
+        ArchiveEntry best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (ArchiveEntry entry : archive) {
+            double score = 0;
+            for (int k = 0; k < 3; k++) {
+                double range = max[k] - min[k];
+                if (range > 1e-12) score += (entry.objectives()[k] - min[k]) / range;
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = entry;
+            }
+        }
+        return Objects.requireNonNull(best);
     }
 
     public static PlacementSolution moead(Dataset d,int generations,int populationSize,long seed) {
