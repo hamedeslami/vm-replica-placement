@@ -63,7 +63,7 @@ public final class MetaheuristicPlacementAlgorithms {
                     }
                 }
 
-                PlacementSolution candidate = repairOrRandom(d, new PlacementSolution(next), random);
+                PlacementSolution candidate = repairOrFallback(d, new PlacementSolution(next), initialPopulation.get(random.nextInt(initialPopulation.size())));
                 positions[i] = candidate.toArray();
                 double[] objectives = EVAL.evaluate(d, candidate).toArray();
                 positionObjectives[i] = objectives.clone();
@@ -280,7 +280,7 @@ public final class MetaheuristicPlacementAlgorithms {
                     }
                 }
 
-                PlacementSolution child = repairOrRandom(d, new PlacementSolution(childGenes), random);
+                PlacementSolution child = repairOrFallback(d, new PlacementSolution(childGenes), initialPopulation.get(random.nextInt(initialPopulation.size())));
                 double[] childObjectives = EVAL.evaluate(d, child).toArray();
                 updateIdealNadir(childObjectives, ideal, nadir);
 
