@@ -14,7 +14,7 @@ public final class SolutionRepair {
     private final ConstraintValidator validator;
     private final LongAdder repairCalls = new LongAdder();
     private final LongAdder failedRepairs = new LongAdder();
-    private final LongAdder invalidVmsReinserted = new LongAdder();
+    private final LongAdder invalidVmsFlagged = new LongAdder();
     private final LongAdder pmCandidatesExamined = new LongAdder();
     private final LongAdder profileBuilds = new LongAdder();
 
@@ -24,7 +24,7 @@ public final class SolutionRepair {
     public record RepairStatistics(
             long repairCalls,
             long failedRepairs,
-            long invalidVmsReinserted,
+            long invalidVmsFlagged,
             long pmCandidatesExamined,
             long profileBuilds
     ) {}
@@ -37,7 +37,7 @@ public final class SolutionRepair {
         return new RepairStatistics(
                 repairCalls.sum(),
                 failedRepairs.sum(),
-                invalidVmsReinserted.sum(),
+                invalidVmsFlagged.sum(),
                 pmCandidatesExamined.sum(),
                 profileBuilds.sum()
         );
@@ -61,7 +61,7 @@ public final class SolutionRepair {
         PlacementSolution repaired = original.copy();
         Set<Integer> invalidVmIds = findInvalidVmIds(dataset, repaired);
         if (invalidVmIds.isEmpty()) return repaired;
-        invalidVmsReinserted.add(invalidVmIds.size());
+        invalidVmsFlagged.add(invalidVmIds.size());
         RepairContext context = contextFor(dataset);
         for (int vmId : invalidVmIds) repaired.setHost(vmId, -1);
 
