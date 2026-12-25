@@ -181,7 +181,7 @@ public final class ComparisonExperimentMain {
             for (Row row : rows) {
                 ObjectiveValues v = row.objectives();
                 writer.write(String.format(Locale.ROOT,
-                        "%s,%s,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%s,%s%n",
+                        "%s,%s,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%d,%s,%s%n",
                         row.algorithm(), row.solutionSetType(), row.solutionIndex(), row.reportedSetSize(), row.selected(),
                         v.activePhysicalMachines(), v.totalReplicaDistance(),
                         v.performanceDegradationCount(), row.feasible(), row.runtimeMs(),
