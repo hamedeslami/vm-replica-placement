@@ -264,7 +264,7 @@ public final class ComparisonExperimentMain {
             for (Row row : rows) {
                 ObjectiveValues v = row.objectives();
                 writer.write(String.format(Locale.ROOT,
-                        "%s,%s,%s,%d,%d,%d,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%s,%s,%d,%d,%d,%d,%d,%d%n",
+                        "%s,%s,%s,%d,%d,%d,%d,%d,%s,%.0f,%.6f,%.0f,%s,%.3f,%d,%d,%d,%d,%d,%d,%d,%s,%s,%d,%d,%d,%d,%d,%d%n",
                         row.algorithm(), row.status(), row.solutionSetType(), row.solutionIndex(), row.reportedSetSize(),
                         row.finalPopulationSize(), row.uniqueFinalPlacements(), row.uniqueFinalObjectiveVectors(), row.selected(),
                         v.activePhysicalMachines(), v.totalReplicaDistance(),
