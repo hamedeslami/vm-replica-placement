@@ -63,8 +63,8 @@ public final class DatasetGenerator {
 
         List<PhysicalMachine> pms = generatePms(config.numberOfPms(), random);
         List<VirtualMachine> vms = generateVms(m + r, random);
-        List<VmReplicaMapping> mappings = generateReplicaMappings(m, r, random);
-        validateScenario1GroupCandidates(pms, vms, mappings);
+        List<VmReplicaMapping> mappings = generateReplicaMappings(m, r, random, pms, vms);
+        validateStrictHardwareGroupCandidates(pms, vms, mappings);
         double[][] distances = generateDistances(config.numberOfPms(), config.maxDistance(), random);
 
         return new Dataset(pms, vms, mappings, distances);
@@ -73,10 +73,10 @@ public final class DatasetGenerator {
 
     /**
      * Rejects datasets where a primary/replica group has no possible host pair
-     * under Scenario 1. This is a local feasibility preflight, not a proof that
+     * under the strict hardware-superiority rule. This is a local feasibility preflight, not a proof that
      * the complete multi-VM placement fits aggregate PM capacities.
      */
-    private static void validateScenario1GroupCandidates(
+    private static void validateStrictHardwareGroupCandidates(
             List<PhysicalMachine> pms,
             List<VirtualMachine> vms,
             List<VmReplicaMapping> mappings
@@ -92,7 +92,7 @@ public final class DatasetGenerator {
                     boolean replicaCandidateFound = false;
                     for (PhysicalMachine replicaPm : pms) {
                         if (replicaPm.id() == primaryPm.id()) continue;
-                        if (atLeastAsStrong(replicaPm, primaryPm) && canHost(replicaPm, replicaVm)) {
+                        if (strictlyStronger(replicaPm, primaryPm) && canHost(replicaPm, replicaVm)) {
                             replicaCandidateFound = true;
                             break;
                         }
@@ -109,7 +109,7 @@ public final class DatasetGenerator {
             }
             if (!groupHasCandidatePair) {
                 throw new IllegalArgumentException(
-                        "Generated dataset is infeasible for Scenario 1: primary VM "
+                        "Generated dataset is infeasible under strict replica hardware superiority: primary VM "
                                 + mapping.primaryVmId() + " has no feasible primary/replica PM combination. "
                                 + "Increase the number of PMs or adjust the replica ratio.");
             }
@@ -121,10 +121,13 @@ public final class DatasetGenerator {
                 && pm.cpuCapacityCores() >= vm.cpuRequiredCores();
     }
 
-    private static boolean atLeastAsStrong(PhysicalMachine candidate, PhysicalMachine required) {
+    private static boolean strictlyStronger(PhysicalMachine candidate, PhysicalMachine required) {
         return candidate.ramCapacityMiB() >= required.ramCapacityMiB()
                 && candidate.cpuCapacityCores() >= required.cpuCapacityCores()
-                && candidate.clockRateGHz() + 1e-9 >= required.clockRateGHz();
+                && candidate.clockRateGHz() + 1e-9 >= required.clockRateGHz()
+                && (candidate.ramCapacityMiB() > required.ramCapacityMiB()
+                || candidate.cpuCapacityCores() > required.cpuCapacityCores()
+                || candidate.clockRateGHz() > required.clockRateGHz() + 1e-9);
     }
 
     private static List<PhysicalMachine> generatePms(int count, Random random) {
@@ -169,9 +172,16 @@ public final class DatasetGenerator {
         return reindexed;
     }
 
-    private static List<VmReplicaMapping> generateReplicaMappings(int m, int r, Random random) {
+    private static List<VmReplicaMapping> generateReplicaMappings(int m, int r, Random random,
+                                                                   List<PhysicalMachine> pms,
+                                                                   List<VirtualMachine> vms) {
         List<Integer> primaryIds = new ArrayList<>(m);
-        for (int i = 0; i < m; i++) primaryIds.add(i);
+        for (int i = 0; i < m; i++) {
+            if (hasStrictlyStrongerHostOption(pms, vms.get(i))) primaryIds.add(i);
+        }
+        if (r > primaryIds.size() * 2) {
+            throw new IllegalArgumentException("Replica ratio requires more eligible primary VMs than the generated PM profiles can support under strict hardware superiority.");
+        }
         Collections.shuffle(primaryIds, random);
 
         List<List<Integer>> replicaIdsByPrimary = new ArrayList<>(m);
@@ -193,6 +203,18 @@ public final class DatasetGenerator {
             if (!replicas.isEmpty()) mappings.add(new VmReplicaMapping(primaryId, replicas));
         }
         return mappings;
+    }
+
+    private static boolean hasStrictlyStrongerHostOption(List<PhysicalMachine> pms, VirtualMachine primaryVm) {
+        for (PhysicalMachine primaryHost : pms) {
+            if (!canHost(primaryHost, primaryVm)) continue;
+            for (PhysicalMachine replicaHost : pms) {
+                if (replicaHost.id() != primaryHost.id() && strictlyStronger(replicaHost, primaryHost)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static double[][] generateDistances(int n, double maxDistance, Random random) {
