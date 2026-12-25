@@ -5,6 +5,7 @@ import com.vmplacement.model.Dataset;
 import com.vmplacement.model.PhysicalMachine;
 import com.vmplacement.model.PlacementSolution;
 import com.vmplacement.model.VmReplicaMapping;
+import com.vmplacement.constraints.ConstraintValidator;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,10 @@ public final class CsvExporter {
             Path outputPath
     ) throws IOException {
 
+        if (!new ConstraintValidator().isFeasible(dataset, solution)) {
+            throw new IllegalArgumentException("Cannot export an infeasible placement");
+        }
+
         StringBuilder csv = new StringBuilder();
 
         csv.append(
@@ -32,7 +37,7 @@ public final class CsvExporter {
                 "PrimaryPmRamMiB,ReplicaPmRamMiB,RamComparison," +
                 "PrimaryPmCpuCores,ReplicaPmCpuCores,CpuCoresComparison," +
                 "PrimaryPmClockGHz,ReplicaPmClockGHz,ClockComparison," +
-                "PerformanceDegradation\n"
+                "StrictHardwareSuperiority,PerformanceDegradation\n"
         );
 
         for (VmReplicaMapping mapping : dataset.replicaMappings()) {
@@ -77,7 +82,7 @@ public final class CsvExporter {
 
                 csv.append(String.format(
                         java.util.Locale.US,
-                        "%s,%d,%d,%d,%d,%.4f,%d,%d,%s,%d,%d,%s,%.2f,%.2f,%s,%s%n",
+                        "%s,%d,%d,%d,%d,%.4f,%d,%d,%s,%d,%d,%s,%.2f,%.2f,%s,%s,%s%n",
                         algorithm,
                         primaryVmId,
                         replicaVmId,
@@ -93,6 +98,7 @@ public final class CsvExporter {
                         primaryPm.clockRateGHz(),
                         replicaPm.clockRateGHz(),
                         clockComparison,
+                        ConstraintValidator.hardwareStrictlyStronger(replicaPm, primaryPm),
                         performanceDegradation
                 ));
             }
