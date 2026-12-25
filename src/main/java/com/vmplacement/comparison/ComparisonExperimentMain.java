@@ -66,7 +66,7 @@ public final class ComparisonExperimentMain {
             long start = System.nanoTime();
             PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
             addSingle(rows, strategy.name(), solution, millis(start), 1L, 0, 1,
-                    seed, dataset, evaluator, validator);
+                    seed, maxDistance, dataset, evaluator, validator);
         }
 
         long psoStart = System.nanoTime();
@@ -160,7 +160,7 @@ public final class ComparisonExperimentMain {
         rows.add(new Row(name, 1, 1, true, evaluator.evaluate(dataset, solution),
                 validator.isFeasible(dataset, solution), runtimeMs, evaluations, generations,
                 population, seed, dataset.numberOfPrimaryVms(), dataset.numberOfReplicas(),
-                dataset.numberOfPms(), Double.NaN));
+                dataset.numberOfPms(), maxDistance));
     }
 
     private static void printObjectives(Row row) {
