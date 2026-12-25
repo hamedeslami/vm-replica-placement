@@ -258,6 +258,24 @@ class MetaheuristicPlacementAlgorithmsTest {
     }
 
     @Test
+    void psoGroupUpdatesPreserveFeasibilityAndDeterminism() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+        var population = FeasiblePlacementInitializer.createPopulation(dataset, 4, 731L);
+        ConstraintValidator validator = new ConstraintValidator();
+
+        PlacementSolution first = FeasiblePlacementInitializer.applyGroupUpdates(
+                dataset, population.get(0), population.get(1), population.get(2),
+                population.get(3), new java.util.Random(991L), 8);
+        PlacementSolution second = FeasiblePlacementInitializer.applyGroupUpdates(
+                dataset, population.get(0), population.get(1), population.get(2),
+                population.get(3), new java.util.Random(991L), 8);
+
+        assertTrue(validator.isFeasible(dataset, first));
+        assertArrayEquals(first.toArray(), second.toArray());
+    }
+
+    @Test
     void mopsoResultExposesFeasibleNonDominatedArchiveAndIsDeterministic() {
         Dataset dataset = DatasetGenerator.generate(
                 new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
