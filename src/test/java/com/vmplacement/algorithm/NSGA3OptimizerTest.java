@@ -58,7 +58,20 @@ class NSGA3OptimizerTest {
     void returnsNonEmptyFeasibleParetoFront() {
         Dataset dataset = dataset();
         NSGA3Config config = new NSGA3Config(12, 8, 3, 0.9, 0.25, 20, 100, 1234L);
-        OptimizationResult result = new NSGA3Optimizer(dataset, config).optimize();
+        List<Integer> completedGenerations = new java.util.ArrayList<>();
+        NSGA3Optimizer optimizer = new NSGA3Optimizer(dataset, config);
+        OptimizationResult result = optimizer.optimize(completedGenerations::add);
+
+        assertEquals(8, completedGenerations.size());
+        for (int generation = 0; generation < 8; generation++) {
+            assertEquals(generation + 1, completedGenerations.get(generation));
+        }
+        NSGA3Optimizer.RepairDiagnostics diagnostics = optimizer.repairDiagnostics();
+        assertEquals(12L * 8L, diagnostics.repairCalls());
+        assertTrue(diagnostics.failedRepairs() >= diagnostics.fallbackPlacements());
+        assertTrue(diagnostics.profileBuilds() <= 1);
+        assertTrue(diagnostics.invalidVmsReinserted() >= 0);
+        assertTrue(diagnostics.pmCandidatesExamined() >= 0);
 
         assertFalse(result.paretoFront().isEmpty());
         assertEquals(8, result.generationsCompleted());
