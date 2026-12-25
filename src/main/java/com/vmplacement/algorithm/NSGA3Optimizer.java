@@ -32,7 +32,7 @@ public final class NSGA3Optimizer {
             long repairCalls,
             long failedRepairs,
             long fallbackPlacements,
-            long invalidVmsReinserted,
+            long invalidVmsFlagged,
             long pmCandidatesExamined,
             long profileBuilds
     ) {}
@@ -55,7 +55,7 @@ public final class NSGA3Optimizer {
                 statistics.repairCalls(),
                 statistics.failedRepairs(),
                 fallbackUses,
-                statistics.invalidVmsReinserted(),
+                statistics.invalidVmsFlagged(),
                 statistics.pmCandidatesExamined(),
                 statistics.profileBuilds()
         );
