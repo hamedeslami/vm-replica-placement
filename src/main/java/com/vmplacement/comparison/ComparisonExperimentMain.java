@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -79,7 +78,7 @@ public final class ComparisonExperimentMain {
         long moeadStart = System.nanoTime();
         PlacementSolution moead = MetaheuristicPlacementAlgorithms.moead(dataset, generations, population, seed);
         addSingle(rows, "MOEA_D", moead, millis(moeadStart), moeadEvaluations,
-                generations, moeadPopulation, seed, dataset, evaluator, validator);
+                generations, moeadPopulation, seed, maxDistance, dataset, evaluator, validator);
 
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
