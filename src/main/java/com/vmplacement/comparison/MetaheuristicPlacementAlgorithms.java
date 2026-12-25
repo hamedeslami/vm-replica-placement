@@ -49,22 +49,19 @@ public final class MetaheuristicPlacementAlgorithms {
             addToArchive(archive, initial, personalBestObjectives[i], archiveCapacity);
         }
 
-        int progressInterval = Math.max(1, generations / 10);
+        int maxGroupUpdates = Math.max(1, Math.min(8,
+                (int) Math.ceil(d.replicaMappings().size() / (double) (populationSize * 4))));
         for (int generation = 0; generation < generations; generation++) {
             for (int i = 0; i < populationSize; i++) {
                 ArchiveEntry leader = selectLeader(archive, random);
-                int[] next = positions[i].clone();
+                PlacementSolution current = new PlacementSolution(positions[i]);
+                PlacementSolution cognitiveGuide = new PlacementSolution(personalBest[i]);
+                PlacementSolution exploratoryGuide =
+                        initialPopulation.get(random.nextInt(initialPopulation.size()));
 
-                for (int gene = 0; gene < n; gene++) {
-                    // Categorical analogue of cognitive and social attraction.
-                    if (random.nextDouble() < 0.35) next[gene] = personalBest[i][gene];
-                    if (random.nextDouble() < 0.55) next[gene] = leader.solution().getHost(gene);
-                    if (random.nextDouble() < Math.max(1.0 / n, 0.01)) {
-                        next[gene] = random.nextInt(pmCount);
-                    }
-                }
-
-                PlacementSolution candidate = repairOrFallback(d, new PlacementSolution(next), initialPopulation.get(random.nextInt(initialPopulation.size())));
+                PlacementSolution candidate = FeasiblePlacementInitializer.applyGroupUpdates(
+                        d, current, cognitiveGuide, leader.solution(), exploratoryGuide,
+                        random, maxGroupUpdates);
                 positions[i] = candidate.toArray();
                 double[] objectives = EVAL.evaluate(d, candidate).toArray();
                 positionObjectives[i] = objectives.clone();
@@ -76,9 +73,7 @@ public final class MetaheuristicPlacementAlgorithms {
                     personalBestObjectives[i] = objectives.clone();
                 }
             }
-            if ((generation + 1) % progressInterval == 0 || generation + 1 == generations) {
-                System.out.printf("PSO progress: %d/%d generations%n", generation + 1, generations);
-            }
+            System.out.printf("PSO progress: %d/%d generations%n", generation + 1, generations);
         }
 
         if (archive.isEmpty()) throw new IllegalStateException("MOPSO archive is empty");
@@ -118,7 +113,7 @@ public final class MetaheuristicPlacementAlgorithms {
     static void addToArchive(List<ArchiveEntry> archive, PlacementSolution solution,
                                      double[] objectives, int capacity) {
         for (ArchiveEntry entry : archive) {
-            if (Arrays.equals(entry.solution().toArray(), solution.toArray())) return;
+            // Equal placements necessarily have equal deterministic objective vectors.
             if (objectivesEquivalent(entry.objectives(), objectives)) return;
             if (dominance(entry.objectives(), objectives) < 0) return;
         }
