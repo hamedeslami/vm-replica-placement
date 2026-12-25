@@ -64,7 +64,7 @@ public final class ComparisonExperimentMain {
         for (GreedyPlacementAlgorithms.Strategy strategy : GreedyPlacementAlgorithms.Strategy.values()) {
             long start = System.nanoTime();
             PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
-            addSingle(rows, strategy.name(), solution, millis(start), 1L, 0, 1,
+            addSingle(rows, strategy.name(), solution, millis(start), 0L, 0, 1,
                     seed, maxDistance, dataset, evaluator, validator);
         }
 
