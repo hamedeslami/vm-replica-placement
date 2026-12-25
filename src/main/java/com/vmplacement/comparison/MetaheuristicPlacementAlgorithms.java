@@ -182,33 +182,198 @@ public final class MetaheuristicPlacementAlgorithms {
         return Objects.requireNonNull(best);
     }
 
-    public static PlacementSolution moead(Dataset d,int generations,int populationSize,long seed) {
-        Random random=new Random(seed); int n=d.numberOfVms(), pmCount=d.numberOfPms();
-        int[][] pop=new int[populationSize][n]; double[][] obj=new double[populationSize][3], weights=new double[populationSize][3];
-        for(int i=0;i<populationSize;i++) {weights[i]=new double[]{(i+1.0)/(populationSize+1),0.5,1-(i+1.0)/(populationSize+1)}; pop[i]=randomFeasible(d,random).toArray(); obj[i]=EVAL.evaluate(d,new PlacementSolution(pop[i])).toArray();}
-        double[] ideal={Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY};
-        for(double[] f:obj) for(int k=0;k<3;k++) ideal[k]=Math.min(ideal[k],f[k]);
-        int neighborhood=Math.max(2,Math.min(10,populationSize/2));
-        for(int gen=0;gen<generations;gen++) for(int i=0;i<populationSize;i++) {
-            int a=random.nextInt(populationSize), b=random.nextInt(populationSize);
-            int[] child=pop[i].clone();
-            for(int g=0;g<n;g++) {
-                if(random.nextDouble()<0.5) child[g]=pop[random.nextBoolean()?a:b][g];
-                if(random.nextDouble()<1.0/n) child[g]=random.nextInt(pmCount);
-            }
-            PlacementSolution candidate=repairOrRandom(d,new PlacementSolution(child),random);
-            double[] f=EVAL.evaluate(d,candidate).toArray();
-            for(int k=0;k<3;k++) ideal[k]=Math.min(ideal[k],f[k]);
-            // Replace up to neighborhood subproblems when the candidate has a better Tchebycheff value.
-            for(int t=0;t<neighborhood;t++) {
-                int j=(i+t)%populationSize;
-                if(tcheby(f,weights[j],ideal)<tcheby(obj[j],weights[j],ideal)) {pop[j]=candidate.toArray();obj[j]=f.clone();}
+    /**
+     * Discrete MOEA/D using a Das-Dennis simplex-lattice weight set,
+     * Euclidean weight neighborhoods, neighborhood mating and bounded replacement.
+     *
+     * The requested population size is rounded to the nearest valid simplex-lattice
+     * size because a standard 3-objective lattice has H(H+1)/2 weight vectors.
+     * Objectives are normalized by the current ideal/nadir range before Tchebycheff
+     * aggregation to avoid distance/PM-count scale domination.
+     */
+    public static PlacementSolution moead(Dataset d, int generations, int populationSize, long seed) {
+        if (generations < 0 || populationSize < 3) {
+            throw new IllegalArgumentException("MOEA/D requires generations >= 0 and populationSize >= 3");
+        }
+        Random random = new Random(seed);
+        double[][] weights = simplexWeights(populationSize);
+        int size = weights.length;
+        int neighborhoodSize = Math.max(2, Math.min(size, (int) Math.ceil(size * 0.15)));
+        int[][] neighborhoods = buildNeighborhoods(weights, neighborhoodSize);
+
+        int[][] population = new int[size][];
+        double[][] objectives = new double[size][];
+        double[] ideal = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] nadir = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+
+        for (int i = 0; i < size; i++) {
+            PlacementSolution initial = randomFeasible(d, random);
+            population[i] = initial.toArray();
+            objectives[i] = EVAL.evaluate(d, initial).toArray();
+            updateIdealNadir(objectives[i], ideal, nadir);
+        }
+
+        final int replacementLimit = Math.min(2, neighborhoodSize);
+        for (int generation = 0; generation < generations; generation++) {
+            int[] order = shuffledIndices(size, random);
+            for (int subproblem : order) {
+                int[] neighbors = neighborhoods[subproblem];
+                int parentA = neighbors[random.nextInt(neighbors.length)];
+                int parentB = neighbors[random.nextInt(neighbors.length)];
+                int[] childGenes = new int[d.numberOfVms()];
+                double mutationProbability = Math.max(1.0 / childGenes.length, 0.01);
+
+                for (int gene = 0; gene < childGenes.length; gene++) {
+                    childGenes[gene] = random.nextBoolean()
+                            ? population[parentA][gene] : population[parentB][gene];
+                    if (random.nextDouble() < mutationProbability) {
+                        childGenes[gene] = random.nextInt(d.numberOfPms());
+                    }
+                }
+
+                PlacementSolution child = repairOrRandom(d, new PlacementSolution(childGenes), random);
+                double[] childObjectives = EVAL.evaluate(d, child).toArray();
+                updateIdealNadir(childObjectives, ideal, nadir);
+
+                int[] replacementOrder = neighbors.clone();
+                shuffle(replacementOrder, random);
+                int replacements = 0;
+                for (int neighbor : replacementOrder) {
+                    double candidateScore = tchebycheff(childObjectives, weights[neighbor], ideal, nadir);
+                    double incumbentScore = tchebycheff(objectives[neighbor], weights[neighbor], ideal, nadir);
+                    if (candidateScore + 1e-12 < incumbentScore) {
+                        population[neighbor] = child.toArray();
+                        objectives[neighbor] = childObjectives.clone();
+                        replacements++;
+                        if (replacements >= replacementLimit) break;
+                    }
+                }
             }
         }
-        int best=0; double bestScore=Double.POSITIVE_INFINITY;
-        double[] balanced={1.0/3,1.0/3,1.0/3};
-        for(int i=0;i<populationSize;i++){double s=tcheby(obj[i],balanced,ideal);if(s<bestScore){bestScore=s;best=i;}}
-        return new PlacementSolution(pop[best]);
+
+        return selectBalancedPopulation(population, objectives).copy();
+    }
+
+    /** Das-Dennis simplex-lattice weights for three objectives. */
+    static double[][] simplexWeights(int requestedPopulationSize) {
+        if (requestedPopulationSize < 3) {
+            throw new IllegalArgumentException("At least three subproblems are required");
+        }
+        int divisions = 1;
+        int bestDivisions = 1;
+        int bestDifference = Integer.MAX_VALUE;
+        while (divisions <= requestedPopulationSize * 2) {
+            int count = (divisions + 1) * (divisions + 2) / 2;
+            int difference = Math.abs(count - requestedPopulationSize);
+            if (difference < bestDifference) {
+                bestDifference = difference;
+                bestDivisions = divisions;
+            } else if (count > requestedPopulationSize && difference > bestDifference) {
+                break;
+            }
+            divisions++;
+        }
+        int count = (bestDivisions + 1) * (bestDivisions + 2) / 2;
+        double[][] result = new double[count][3];
+        int index = 0;
+        for (int i = 0; i <= bestDivisions; i++) {
+            for (int j = 0; j <= bestDivisions - i; j++) {
+                int k = bestDivisions - i - j;
+                result[index++] = new double[]{
+                        (double) i / bestDivisions,
+                        (double) j / bestDivisions,
+                        (double) k / bestDivisions
+                };
+            }
+        }
+        return result;
+    }
+
+    /** Returns each subproblem's nearest weight vectors, including itself. */
+    static int[][] buildNeighborhoods(double[][] weights, int neighborhoodSize) {
+        if (weights == null || weights.length == 0
+                || neighborhoodSize < 1 || neighborhoodSize > weights.length) {
+            throw new IllegalArgumentException("Invalid MOEA/D neighborhood configuration");
+        }
+        int[][] result = new int[weights.length][neighborhoodSize];
+        for (int i = 0; i < weights.length; i++) {
+            final int index = i;
+            Integer[] order = new Integer[weights.length];
+            for (int j = 0; j < order.length; j++) order[j] = j;
+            Arrays.sort(order, Comparator
+                    .comparingDouble((Integer j) -> euclideanDistance(weights[index], weights[j]))
+                    .thenComparingInt(Integer::intValue));
+            for (int j = 0; j < neighborhoodSize; j++) result[i][j] = order[j];
+        }
+        return result;
+    }
+
+    static double euclideanDistance(double[] a, double[] b) {
+        double sum = 0;
+        for (int i = 0; i < 3; i++) {
+            double delta = a[i] - b[i];
+            sum += delta * delta;
+        }
+        return Math.sqrt(sum);
+    }
+
+    static double tchebycheff(double[] objectives, double[] weights,
+                              double[] ideal, double[] nadir) {
+        double maximum = 0;
+        for (int i = 0; i < 3; i++) {
+            double range = Math.max(1e-12, nadir[i] - ideal[i]);
+            double normalized = Math.abs(objectives[i] - ideal[i]) / range;
+            maximum = Math.max(maximum, Math.max(1e-6, weights[i]) * normalized);
+        }
+        return maximum;
+    }
+
+    private static void updateIdealNadir(double[] objectives, double[] ideal, double[] nadir) {
+        for (int i = 0; i < 3; i++) {
+            ideal[i] = Math.min(ideal[i], objectives[i]);
+            nadir[i] = Math.max(nadir[i], objectives[i]);
+        }
+    }
+
+    private static int[] shuffledIndices(int size, Random random) {
+        int[] values = new int[size];
+        for (int i = 0; i < size; i++) values[i] = i;
+        shuffle(values, random);
+        return values;
+    }
+
+    private static void shuffle(int[] values, Random random) {
+        for (int i = values.length - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int temporary = values[i];
+            values[i] = values[j];
+            values[j] = temporary;
+        }
+    }
+
+    private static PlacementSolution selectBalancedPopulation(int[][] population, double[][] objectives) {
+        double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (double[] values : objectives) {
+            for (int k = 0; k < 3; k++) {
+                min[k] = Math.min(min[k], values[k]);
+                max[k] = Math.max(max[k], values[k]);
+            }
+        }
+        int best = 0;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < objectives.length; i++) {
+            double score = 0;
+            for (int k = 0; k < 3; k++) {
+                double range = max[k] - min[k];
+                if (range > 1e-12) score += (objectives[i][k] - min[k]) / range;
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = i;
+            }
+        }
+        return new PlacementSolution(population[best]);
     }
 
     private static PlacementSolution randomFeasible(Dataset d,Random r) {
