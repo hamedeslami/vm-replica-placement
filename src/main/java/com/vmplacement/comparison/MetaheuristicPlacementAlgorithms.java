@@ -38,8 +38,10 @@ public final class MetaheuristicPlacementAlgorithms {
         List<ArchiveEntry> archive = new ArrayList<>();
         int archiveCapacity = Math.max(50, populationSize * 4);
 
+        List<PlacementSolution> initialPopulation =
+                FeasiblePlacementInitializer.createPopulation(d, populationSize, seed);
         for (int i = 0; i < populationSize; i++) {
-            PlacementSolution initial = randomFeasible(d, random);
+            PlacementSolution initial = initialPopulation.get(i);
             positions[i] = initial.toArray();
             personalBest[i] = initial.toArray();
             personalBestObjectives[i] = EVAL.evaluate(d, initial).toArray();
@@ -251,8 +253,10 @@ public final class MetaheuristicPlacementAlgorithms {
         double[] ideal = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
         double[] nadir = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
 
+        List<PlacementSolution> initialPopulation =
+                FeasiblePlacementInitializer.createPopulation(d, size, seed);
         for (int i = 0; i < size; i++) {
-            PlacementSolution initial = randomFeasible(d, random);
+            PlacementSolution initial = initialPopulation.get(i);
             population[i] = initial.toArray();
             objectives[i] = EVAL.evaluate(d, initial).toArray();
             updateIdealNadir(objectives[i], ideal, nadir);
@@ -432,11 +436,15 @@ public final class MetaheuristicPlacementAlgorithms {
         return new PlacementSolution(population[best]);
     }
 
-    private static PlacementSolution randomFeasible(Dataset d,Random r) {
-        for(int attempt=0;attempt<100;attempt++) {int[] genes=new int[d.numberOfVms()];for(int i=0;i<genes.length;i++)genes[i]=r.nextInt(d.numberOfPms());try{return REPAIR.repair(d,new PlacementSolution(genes));}catch(IllegalStateException ignored){}}
-        throw new IllegalStateException("Unable to initialize feasible metaheuristic particle");
+    private static PlacementSolution repairOrFallback(Dataset d, PlacementSolution candidate,
+                                                        PlacementSolution feasibleFallback) {
+        try {
+            return REPAIR.repair(d, candidate);
+        } catch (IllegalStateException deadEnd) {
+            // Keep the search population feasible without restarting an expensive random-repair loop.
+            return feasibleFallback.copy();
+        }
     }
-    private static PlacementSolution repairOrRandom(Dataset d,PlacementSolution s,Random r){try{return REPAIR.repair(d,s);}catch(IllegalStateException e){return randomFeasible(d,r);}}
     private static double[] randomWeights(Random r){double a=r.nextDouble(),b=r.nextDouble(),c=r.nextDouble(),sum=a+b+c;return new double[]{a/sum,b/sum,c/sum};}
     private static double scalar(double[] f,double[] w){double s=0;for(int i=0;i<3;i++)s+=w[i]*f[i];return s;}
     private static double tcheby(double[] f,double[] w,double[] ideal){double max=0;for(int i=0;i<3;i++)max=Math.max(max,Math.max(1e-6,w[i])*Math.abs(f[i]-ideal[i]));return max;}
