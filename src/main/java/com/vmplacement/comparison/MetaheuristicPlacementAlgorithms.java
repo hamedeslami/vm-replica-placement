@@ -1,6 +1,7 @@
 package com.vmplacement.comparison;
 
 import com.vmplacement.constraints.*;
+import com.vmplacement.algorithm.SolutionResult;
 import com.vmplacement.model.*;
 import com.vmplacement.objectives.*;
 import java.util.*;
@@ -19,6 +20,11 @@ public final class MetaheuristicPlacementAlgorithms {
      * The archive contains only feasible, mutually non-dominated solutions.
      */
     public static PlacementSolution pso(Dataset d,int generations,int populationSize,long seed) {
+        return selectBalancedCompromise(psoResult(d, generations, populationSize, seed).paretoFront()).solution();
+    }
+
+    /** Runs MOPSO and returns its complete bounded external non-dominated archive. */
+    public static MetaheuristicPlacementResult psoResult(Dataset d, int generations, int populationSize, long seed) {
         if (generations < 0 || populationSize < 2) {
             throw new IllegalArgumentException("PSO requires generations >= 0 and populationSize >= 2");
         }
@@ -67,9 +73,14 @@ public final class MetaheuristicPlacementAlgorithms {
         }
 
         if (archive.isEmpty()) throw new IllegalStateException("MOPSO archive is empty");
-        // Preserve the existing single-solution comparison API. The complete
-        // Pareto archive is used internally; this returns a balanced compromise.
-        return selectBalancedCompromise(archive).solution().copy();
+        List<SolutionResult> front = archive.stream()
+                .map(entry -> new SolutionResult(entry.solution(), new ObjectiveValues(
+                        entry.objectives()[0], entry.objectives()[1], entry.objectives()[2])))
+                .toList();
+        List<double[]> finalObjectives = new ArrayList<>();
+        for (int[] position : positions) finalObjectives.add(EVAL.evaluate(d, new PlacementSolution(position)).toArray());
+        return new MetaheuristicPlacementResult(front, populationSize,
+                uniquePlacementCount(positions), uniqueObjectiveVectorCount(finalObjectives));
     }
 
     record ArchiveEntry(PlacementSolution solution, double[] objectives) {}
@@ -157,6 +168,36 @@ public final class MetaheuristicPlacementAlgorithms {
         return distances;
     }
 
+    static SolutionResult selectBalancedCompromise(List<SolutionResult> front) {
+        if (front == null || front.isEmpty()) throw new IllegalArgumentException("Pareto front must not be empty");
+        double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (SolutionResult result : front) { double[] v = result.objectives().toArray(); for (int k=0;k<3;k++) { min[k]=Math.min(min[k],v[k]); max[k]=Math.max(max[k],v[k]); } }
+        SolutionResult best = null; double bestScore = Double.POSITIVE_INFINITY;
+        for (SolutionResult result : front) {
+            double[] v = result.objectives().toArray(); double score = 0;
+            for (int k=0;k<3;k++) { double range=max[k]-min[k]; if (range>1e-12) score+=(v[k]-min[k])/range; }
+            if (score<bestScore) { bestScore=score; best=result; }
+        }
+        return Objects.requireNonNull(best);
+    }
+
+    private static int uniquePlacementCount(int[][] placements) {
+        Set<String> unique = new HashSet<>(); for (int[] p : placements) unique.add(Arrays.toString(p)); return unique.size();
+    }
+    private static int uniqueObjectiveVectorCount(List<double[]> vectors) {
+        List<double[]> unique = new ArrayList<>();
+        for (double[] v : vectors) if (unique.stream().noneMatch(x -> objectivesEquivalent(x,v))) unique.add(v);
+        return unique.size();
+    }
+    private static int uniqueObjectiveVectorCount(double[][] vectors) { return uniqueObjectiveVectorCount(Arrays.asList(vectors)); }
+    static List<SolutionResult> distinctByObjectives(List<SolutionResult> candidates) {
+        List<SolutionResult> distinct = new ArrayList<>();
+        for (SolutionResult c : candidates) if (distinct.stream().noneMatch(x -> objectivesEquivalent(x.objectives().toArray(),c.objectives().toArray()))) distinct.add(c);
+        return List.copyOf(distinct);
+    }
+    private static boolean objectivesEquivalent(double[] a,double[] b) { for(int i=0;i<3;i++) if(Math.abs(a[i]-b[i])>1e-9) return false; return true; }
+
     private static ArchiveEntry selectBalancedCompromise(List<ArchiveEntry> archive) {
         double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
         double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
@@ -192,6 +233,11 @@ public final class MetaheuristicPlacementAlgorithms {
      * aggregation to avoid distance/PM-count scale domination.
      */
     public static PlacementSolution moead(Dataset d, int generations, int populationSize, long seed) {
+        return selectBalancedCompromise(moeadResult(d, generations, populationSize, seed).paretoFront()).solution();
+    }
+
+    /** Runs MOEA/D and extracts the non-dominated subset of its final subproblem population. */
+    public static MetaheuristicPlacementResult moeadResult(Dataset d, int generations, int populationSize, long seed) {
         if (generations < 0 || populationSize < 3) {
             throw new IllegalArgumentException("MOEA/D requires generations >= 0 and populationSize >= 3");
         }
@@ -251,7 +297,18 @@ public final class MetaheuristicPlacementAlgorithms {
             }
         }
 
-        return selectBalancedPopulation(population, objectives).copy();
+        List<SolutionResult> front = new ArrayList<>();
+        for (int i = 0; i < population.length; i++) {
+            boolean dominated = false;
+            for (int j = 0; j < population.length; j++) {
+                if (i != j && dominance(objectives[j], objectives[i]) < 0) { dominated = true; break; }
+            }
+            if (!dominated) front.add(new SolutionResult(new PlacementSolution(population[i]),
+                    new ObjectiveValues(objectives[i][0], objectives[i][1], objectives[i][2])));
+        }
+        front = distinctByObjectives(front);
+        return new MetaheuristicPlacementResult(front, population.length,
+                uniquePlacementCount(population), uniqueObjectiveVectorCount(objectives));
     }
 
     /** Das-Dennis simplex-lattice weights for three objectives. */
