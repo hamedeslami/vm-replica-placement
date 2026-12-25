@@ -191,7 +191,11 @@ public final class ComparisonExperimentMain {
         }
     }
 
-    private static boolean usesBalancedSelection(String algorithm) {\n        return algorithm.equals("PSO") || algorithm.equals("MOEA_D") || algorithm.equals("NSGA_III");\n    }\n\n    private static int arg(String[] args, int index, int fallback) {
+    private static boolean usesBalancedSelection(String algorithm) {
+        return algorithm.equals("PSO") || algorithm.equals("MOEA_D") || algorithm.equals("NSGA_III");
+    }
+
+    private static int arg(String[] args, int index, int fallback) {
         return args.length > index ? Integer.parseInt(args[index]) : fallback;
     }
 
