@@ -85,6 +85,46 @@ class ConstraintValidatorTest {
     }
 
     @Test
+    void rejectsReplicaOnExactlyEqualHardware() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(1, 8_000, 8, 2.5, 1)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 4_000, 4, 1),
+                new VirtualMachine(1, 4_000, 4, 1),
+                new VirtualMachine(2, 2_000, 2, 1)
+        );
+        Dataset dataset = new Dataset(pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2))),
+                new double[][]{{0, 1}, {1, 0}});
+        PlacementSolution solution = new PlacementSolution(new int[]{0, 0, 1});
+
+        ConstraintValidator validator = new ConstraintValidator();
+        assertFalse(validator.isFeasible(dataset, solution));
+        assertTrue(validator.validate(dataset, solution).stream().anyMatch(v ->
+                v.type() == ConstraintViolation.Type.REPLICA_HARDWARE_INCOMPATIBLE));
+    }
+
+    @Test
+    void acceptsStrictlyStrongerRamWhenCpuAndClockAreEqual() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(1, 16_000, 8, 2.5, 1)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 4_000, 4, 1),
+                new VirtualMachine(1, 4_000, 4, 1),
+                new VirtualMachine(2, 2_000, 2, 1)
+        );
+        Dataset dataset = new Dataset(pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2))),
+                new double[][]{{0, 1}, {1, 0}});
+        assertTrue(new ConstraintValidator().isFeasible(dataset,
+                new PlacementSolution(new int[]{0, 0, 1})));
+    }
+
+    @Test
     void detectsUnassignedAndInvalidPm() {
         Dataset dataset = dataset();
         PlacementSolution solution = new PlacementSolution(new int[]{-1, 7, 1});
