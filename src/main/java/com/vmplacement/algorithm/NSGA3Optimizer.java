@@ -26,6 +26,16 @@ public final class NSGA3Optimizer {
     private final ObjectiveEvaluator evaluator = new ObjectiveEvaluator();
     private final List<double[]> referenceDirections;
     private PlacementSolution feasibleFallback;
+    private long fallbackUses;
+
+    public record RepairDiagnostics(
+            long repairCalls,
+            long failedRepairs,
+            long fallbackPlacements,
+            long invalidVmsReinserted,
+            long pmCandidatesExamined,
+            long profileBuilds
+    ) {}
 
     public NSGA3Optimizer(Dataset dataset, NSGA3Config config) {
         this.dataset = Objects.requireNonNull(dataset);
@@ -36,6 +46,19 @@ public final class NSGA3Optimizer {
 
     public OptimizationResult optimize() {
         return optimize(generation -> { });
+    }
+
+    /** Returns cumulative repair work after or during an optimization run. */
+    public RepairDiagnostics repairDiagnostics() {
+        SolutionRepair.RepairStatistics statistics = repair.statistics();
+        return new RepairDiagnostics(
+                statistics.repairCalls(),
+                statistics.failedRepairs(),
+                fallbackUses,
+                statistics.invalidVmsReinserted(),
+                statistics.pmCandidatesExamined(),
+                statistics.profileBuilds()
+        );
     }
 
     /** Runs optimization and reports completed generations through the supplied callback. */
@@ -124,12 +147,13 @@ public final class NSGA3Optimizer {
         try {
             return repair.repair(dataset, candidate);
         } catch (IllegalStateException deadEnd) {
-            // Preserve feasibility: return a copy of a freshly generated feasible placement.
-            return randomFeasibleSolution();
+            // This is a fixed feasible seed, not a newly randomized placement.
+            fallbackUses++;
+            return feasibleFallbackCopy();
         }
     }
 
-    private PlacementSolution randomFeasibleSolution() {
+    private PlacementSolution feasibleFallbackCopy() {
         if (feasibleFallback == null) {
             throw new IllegalStateException("Feasible fallback has not been initialized.");
         }
@@ -137,7 +161,7 @@ public final class NSGA3Optimizer {
     }
 
     private Individual createIndividual(PlacementSolution solution) {
-        // Every individual enters through SolutionRepair, which validates repaired placements.
+        // Seeds are validated by the initializer; repaired offspring are validated by SolutionRepair.
         return new Individual(solution.copy(), evaluator.evaluate(dataset, solution).toArray());
     }
 
