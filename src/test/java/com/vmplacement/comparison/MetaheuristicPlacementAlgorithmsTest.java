@@ -172,7 +172,7 @@ class MetaheuristicPlacementAlgorithmsTest {
     void moeadTchebycheffUsesAllObjectivesAndNormalization() {
         double[] ideal = {10, 100, 0};
         double[] nadir = {20, 300, 10};
-        double[] weights = {0.5, 0.25, 0.25};
+        double[] weights = {0.4, 0.2, 0.4};
 
         double scoreA = MetaheuristicPlacementAlgorithms.tchebycheff(
                 new double[]{15, 150, 5}, weights, ideal, nadir);
