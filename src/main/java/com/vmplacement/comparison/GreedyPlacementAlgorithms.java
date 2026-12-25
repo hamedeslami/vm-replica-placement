@@ -106,7 +106,7 @@ public final class GreedyPlacementAlgorithms {
         int pmCount = dataset.numberOfPms();
         for (int candidatePm : orderedCandidates(dataset, replicaId, strategy, cursor, state)) {
             if (candidatePm == primaryPm) continue;
-            if (!ConstraintValidator.hardwareAtLeast(dataset.pm(candidatePm), dataset.pm(primaryPm))) continue;
+            if (!ConstraintValidator.hardwareStrictlyStronger(dataset.pm(candidatePm), dataset.pm(primaryPm))) continue;
             if (!hasCapacity(dataset, replicaId, candidatePm, state)) continue;
 
             boolean siblingCollision = false;
