@@ -126,7 +126,15 @@ public final class ComparisonExperimentMain {
         System.out.printf("NSGA-III generations completed: %d/%d%n",
                 nsgaResult.generationsCompleted(), generations);
         System.out.printf(Locale.ROOT,
-                "NSGA-III diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, distinctParetoObjectiveVectors=%d%n",
+                "MOPSO diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, archiveSize=%d%n",
+                psoResult.finalPopulationSize(), psoResult.uniqueFinalPlacements(),
+                psoResult.uniqueFinalObjectiveVectors(), psoResult.paretoFront().size());
+        System.out.printf(Locale.ROOT,
+                "MOEA/D diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, paretoSize=%d%n",
+                moeadResult.finalPopulationSize(), moeadResult.uniqueFinalPlacements(),
+                moeadResult.uniqueFinalObjectiveVectors(), moeadResult.paretoFront().size());
+        System.out.printf(Locale.ROOT,
+                "NSGA-III diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, paretoSize=%d%n",
                 nsgaResult.finalPopulationSize(), nsgaResult.uniqueFinalPlacements(),
                 nsgaResult.uniqueFinalObjectiveVectors(), nsgaResult.paretoFront().size());
         System.out.println("Selection policy: PSO, MOEA/D and NSGA-III all use MIN_MAX_NORMALIZED_SUM over their reported non-dominated fronts.");
