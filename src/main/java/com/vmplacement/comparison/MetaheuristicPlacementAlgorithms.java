@@ -49,6 +49,7 @@ public final class MetaheuristicPlacementAlgorithms {
             addToArchive(archive, initial, personalBestObjectives[i], archiveCapacity);
         }
 
+        int progressInterval = Math.max(1, generations / 10);
         for (int generation = 0; generation < generations; generation++) {
             for (int i = 0; i < populationSize; i++) {
                 ArchiveEntry leader = selectLeader(archive, random);
@@ -74,6 +75,9 @@ public final class MetaheuristicPlacementAlgorithms {
                     personalBest[i] = candidate.toArray();
                     personalBestObjectives[i] = objectives.clone();
                 }
+            }
+            if ((generation + 1) % progressInterval == 0 || generation + 1 == generations) {
+                System.out.printf("PSO progress: %d/%d generations%n", generation + 1, generations);
             }
         }
 
@@ -263,6 +267,7 @@ public final class MetaheuristicPlacementAlgorithms {
         }
 
         final int replacementLimit = Math.min(2, neighborhoodSize);
+        int progressInterval = Math.max(1, generations / 10);
         for (int generation = 0; generation < generations; generation++) {
             int[] order = shuffledIndices(size, random);
             for (int subproblem : order) {
@@ -297,6 +302,9 @@ public final class MetaheuristicPlacementAlgorithms {
                         if (replacements >= replacementLimit) break;
                     }
                 }
+            }
+            if ((generation + 1) % progressInterval == 0 || generation + 1 == generations) {
+                System.out.printf("MOEA/D progress: %d/%d generations%n", generation + 1, generations);
             }
         }
 
