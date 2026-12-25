@@ -78,7 +78,7 @@ class ConstraintValidatorTest {
     }
 
     @Test
-    void acceptsReplicaOnHardwareAtLeastAsStrongAsPrimaryHost() {
+    void acceptsReplicaOnStrictlyStrongerHardware() {
         Dataset dataset = dataset();
         PlacementSolution solution = new PlacementSolution(new int[]{0, 0, 1});
         assertTrue(new ConstraintValidator().isFeasible(dataset, solution));
