@@ -61,11 +61,50 @@ public final class NSGA3Optimizer {
         }
 
         List<Individual> firstFront = nonDominatedSort(population).get(0);
-        List<SolutionResult> results = firstFront.stream()
+        List<SolutionResult> rawFront = firstFront.stream()
                 .map(i -> new SolutionResult(i.solution, new ObjectiveValues(
                         i.objectives[0], i.objectives[1], i.objectives[2])))
                 .toList();
-        return new OptimizationResult(results, config.generations());
+        // Report one representative per distinct objective vector. Equal objective
+        // vectors do not add objective-space Pareto diversity, even if chromosomes differ.
+        List<SolutionResult> results = distinctByObjectives(rawFront);
+        int uniquePlacements = uniquePlacementCount(population);
+        int uniqueObjectiveVectors = uniqueObjectiveVectorCount(population);
+        return new OptimizationResult(results, config.generations(), population.size(),
+                uniquePlacements, uniqueObjectiveVectors);
+    }
+
+
+    static List<SolutionResult> distinctByObjectives(List<SolutionResult> candidates) {
+        List<SolutionResult> distinct = new ArrayList<>();
+        for (SolutionResult candidate : candidates) {
+            boolean duplicate = distinct.stream().anyMatch(existing -> objectivesEquivalent(
+                    existing.objectives().toArray(), candidate.objectives().toArray()));
+            if (!duplicate) distinct.add(candidate);
+        }
+        return List.copyOf(distinct);
+    }
+
+    private static boolean objectivesEquivalent(double[] a, double[] b) {
+        for (int i = 0; i < 3; i++) {
+            if (Math.abs(a[i] - b[i]) > 1e-9) return false;
+        }
+        return true;
+    }
+
+    private static int uniquePlacementCount(List<Individual> population) {
+        Set<String> unique = new HashSet<>();
+        for (Individual individual : population) unique.add(Arrays.toString(individual.solution.toArray()));
+        return unique.size();
+    }
+
+    private static int uniqueObjectiveVectorCount(List<Individual> population) {
+        List<double[]> unique = new ArrayList<>();
+        for (Individual individual : population) {
+            boolean duplicate = unique.stream().anyMatch(values -> objectivesEquivalent(values, individual.objectives));
+            if (!duplicate) unique.add(individual.objectives);
+        }
+        return unique.size();
     }
 
     private List<Individual> initializePopulation() {
