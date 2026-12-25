@@ -3,6 +3,7 @@ package com.vmplacement.constraints;
 import com.vmplacement.model.*;
 
 import java.util.*;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Deterministic interpretation of the paper's Algorithm 1.
@@ -11,12 +12,48 @@ import java.util.*;
  */
 public final class SolutionRepair {
     private final ConstraintValidator validator;
+    private final LongAdder repairCalls = new LongAdder();
+    private final LongAdder failedRepairs = new LongAdder();
+    private final LongAdder invalidVmsReinserted = new LongAdder();
+    private final LongAdder pmCandidatesExamined = new LongAdder();
+    private final LongAdder profileBuilds = new LongAdder();
+
+    private Dataset cachedDataset;
+    private RepairContext cachedContext;
+
+    public record RepairStatistics(
+            long repairCalls,
+            long failedRepairs,
+            long invalidVmsReinserted,
+            long pmCandidatesExamined,
+            long profileBuilds
+    ) {}
 
     public SolutionRepair(ConstraintValidator validator) {
         this.validator = Objects.requireNonNull(validator);
     }
 
+    public RepairStatistics statistics() {
+        return new RepairStatistics(
+                repairCalls.sum(),
+                failedRepairs.sum(),
+                invalidVmsReinserted.sum(),
+                pmCandidatesExamined.sum(),
+                profileBuilds.sum()
+        );
+    }
+
     public PlacementSolution repair(Dataset dataset, PlacementSolution original) {
+        repairCalls.increment();
+        try {
+            return repairInternal(dataset, original);
+        } catch (RuntimeException failure) {
+            failedRepairs.increment();
+            throw failure;
+        }
+    }
+
+    private PlacementSolution repairInternal(Dataset dataset, PlacementSolution original) {
         if (original.size() != dataset.numberOfVms()) {
             throw new IllegalArgumentException("Chromosome length must equal M + R");
         }
@@ -24,6 +61,8 @@ public final class SolutionRepair {
         PlacementSolution repaired = original.copy();
         Set<Integer> invalidVmIds = findInvalidVmIds(dataset, repaired);
         if (invalidVmIds.isEmpty()) return repaired;
+        invalidVmsReinserted.add(invalidVmIds.size());
+        RepairContext context = contextFor(dataset);
         for (int vmId : invalidVmIds) repaired.setHost(vmId, -1);
 
         long[] ramUsed = new long[dataset.numberOfPms()];
@@ -49,7 +88,7 @@ public final class SolutionRepair {
                         (Integer id) -> dataset.vm(id).ramRequiredMiB()).reversed())
                 .thenComparingInt(Integer::intValue));
         for (int vmId : ordered) {
-            int selectedPm = selectPm(dataset, repaired, vmId, ramUsed, cpuUsed);
+            int selectedPm = selectPm(dataset, repaired, vmId, ramUsed, cpuUsed, context);
             if (selectedPm < 0) {
                 throw new IllegalStateException("No feasible PM found while repairing VM " + vmId
                         + ". Dataset may be infeasible.");
@@ -119,7 +158,9 @@ public final class SolutionRepair {
     }
 
     private int selectPm(Dataset dataset, PlacementSolution solution, int vmId,
-                         long[] ramUsed, long[] cpuUsed) {
+                         long[] ramUsed, long[] cpuUsed, RepairContext context) {
+        // selectPm inspects every PM exactly once; record the search work for the experiment.
+        pmCandidatesExamined.add(dataset.numberOfPms());
         VirtualMachine vm = dataset.vm(vmId);
         OptionalInt primaryId = dataset.primaryOfReplica(vmId);
         int primaryHost = primaryId.isPresent() ? solution.getHost(primaryId.getAsInt()) : -1;
@@ -142,9 +183,9 @@ public final class SolutionRepair {
                     bestPm = pmId;
                 }
             } else {
-                int replicaOptions = countReplicaHostOptions(dataset, vmId, pmId);
+                int replicaOptions = context.countReplicaHostOptions(dataset, vmId, pmId);
                 if (!dataset.replicasOf(vmId).isEmpty() && replicaOptions == 0) continue;
-                double capabilityScore = capabilityScore(dataset, pm);
+                double capabilityScore = context.capabilityScore(pmId);
                 if (replicaOptions > bestReplicaOptions
                         || (replicaOptions == bestReplicaOptions && capabilityScore < bestCapabilityScore)
                         || (replicaOptions == bestReplicaOptions
@@ -158,40 +199,111 @@ public final class SolutionRepair {
         }
         return bestPm;
     }
-    private int countReplicaHostOptions(Dataset dataset, int primaryVmId, int primaryPmId) {
-        int minimumOptions = Integer.MAX_VALUE;
-        for (int replicaId : dataset.replicasOf(primaryVmId)) {
-            VirtualMachine replicaVm = dataset.vm(replicaId);
-            int options = 0;
-            for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
-                if (pmId == primaryPmId) continue;
-                PhysicalMachine candidate = dataset.pm(pmId);
-                if (ConstraintValidator.hardwareStrictlyStronger(candidate, dataset.pm(primaryPmId))
-                        && candidate.ramCapacityMiB() >= replicaVm.ramRequiredMiB()
-                        && candidate.cpuCapacityCores() >= replicaVm.cpuRequiredCores()) {
-                    options++;
-                }
-            }
-            if (options == 0) return 0;
-            minimumOptions = Math.min(minimumOptions, options);
+    /**
+     * Reuses immutable hardware/resource profiles across all repair calls for one dataset.
+     * The old implementation rescanned all PMs inside the PM-candidate loop. Here those
+     * dataset-only counts and normalized capability scores are computed once.
+     */
+    private synchronized RepairContext contextFor(Dataset dataset) {
+        if (cachedDataset != dataset) {
+            cachedContext = new RepairContext(dataset);
+            cachedDataset = dataset;
+            profileBuilds.increment();
         }
-        return minimumOptions == Integer.MAX_VALUE ? 0 : minimumOptions;
+        return cachedContext;
     }
 
-    /** Lower values prefer less capable hosts, preserving stronger PMs for replicas. */
-    private double capabilityScore(Dataset dataset, PhysicalMachine pm) {
-        double maxRam = 0;
-        double maxCores = 0;
-        double maxClock = 0;
-        for (int i = 0; i < dataset.numberOfPms(); i++) {
-            PhysicalMachine candidate = dataset.pm(i);
-            maxRam = Math.max(maxRam, candidate.ramCapacityMiB());
-            maxCores = Math.max(maxCores, candidate.cpuCapacityCores());
-            maxClock = Math.max(maxClock, candidate.clockRateGHz());
+    private static final class RepairContext {
+        private final Map<HardwareKey, Map<ResourceKey, Integer>> replicaHostOptions = new HashMap<>();
+        private final double[] capabilityScores;
+
+        private RepairContext(Dataset dataset) {
+            double maxRam = 0;
+            double maxCores = 0;
+            double maxClock = 0;
+            Set<HardwareKey> hardwareProfiles = new HashSet<>();
+            Set<ResourceKey> resourceProfiles = new HashSet<>();
+
+            for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
+                PhysicalMachine pm = dataset.pm(pmId);
+                hardwareProfiles.add(HardwareKey.of(pm));
+                maxRam = Math.max(maxRam, pm.ramCapacityMiB());
+                maxCores = Math.max(maxCores, pm.cpuCapacityCores());
+                maxClock = Math.max(maxClock, pm.clockRateGHz());
+            }
+            for (int vmId = 0; vmId < dataset.numberOfVms(); vmId++) {
+                VirtualMachine vm = dataset.vm(vmId);
+                resourceProfiles.add(ResourceKey.of(vm));
+            }
+
+            capabilityScores = new double[dataset.numberOfPms()];
+            for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
+                PhysicalMachine pm = dataset.pm(pmId);
+                capabilityScores[pmId] = pm.ramCapacityMiB() / maxRam
+                        + pm.cpuCapacityCores() / maxCores
+                        + pm.clockRateGHz() / maxClock;
+            }
+
+            for (HardwareKey primaryProfile : hardwareProfiles) {
+                Map<ResourceKey, Integer> countsByResource = new HashMap<>();
+                for (ResourceKey resourceProfile : resourceProfiles) {
+                    int count = 0;
+                    for (int candidatePmId = 0; candidatePmId < dataset.numberOfPms(); candidatePmId++) {
+                        PhysicalMachine candidate = dataset.pm(candidatePmId);
+                        if (isStrictlyStronger(candidate, primaryProfile)
+                                && candidate.ramCapacityMiB() >= resourceProfile.ramMiB()
+                                && candidate.cpuCapacityCores() >= resourceProfile.cpuCores()) {
+                            count++;
+                        }
+                    }
+                    countsByResource.put(resourceProfile, count);
+                }
+                replicaHostOptions.put(primaryProfile, Map.copyOf(countsByResource));
+            }
         }
-        return pm.ramCapacityMiB() / maxRam
-                + pm.cpuCapacityCores() / maxCores
-                + pm.clockRateGHz() / maxClock;
+
+        private int countReplicaHostOptions(Dataset dataset, int primaryVmId, int primaryPmId) {
+            List<Integer> replicas = dataset.replicasOf(primaryVmId);
+            if (replicas.isEmpty()) return 0;
+
+            Map<ResourceKey, Integer> countsByResource =
+                    replicaHostOptions.get(HardwareKey.of(dataset.pm(primaryPmId)));
+            int minimumOptions = Integer.MAX_VALUE;
+            for (int replicaId : replicas) {
+                int options = countsByResource.getOrDefault(
+                        ResourceKey.of(dataset.vm(replicaId)), 0);
+                if (options == 0) return 0;
+                minimumOptions = Math.min(minimumOptions, options);
+            }
+            return minimumOptions == Integer.MAX_VALUE ? 0 : minimumOptions;
+        }
+
+        private double capabilityScore(int pmId) {
+            return capabilityScores[pmId];
+        }
+
+        private static boolean isStrictlyStronger(PhysicalMachine candidate, HardwareKey required) {
+            double requiredClock = Double.longBitsToDouble(required.clockBits());
+            return candidate.ramCapacityMiB() >= required.ramMiB()
+                    && candidate.cpuCapacityCores() >= required.cpuCores()
+                    && candidate.clockRateGHz() + 1e-9 >= requiredClock
+                    && (candidate.ramCapacityMiB() > required.ramMiB()
+                    || candidate.cpuCapacityCores() > required.cpuCores()
+                    || candidate.clockRateGHz() > requiredClock + 1e-9);
+        }
+    }
+
+    private record HardwareKey(long ramMiB, int cpuCores, long clockBits) {
+        private static HardwareKey of(PhysicalMachine pm) {
+            return new HardwareKey(pm.ramCapacityMiB(), pm.cpuCapacityCores(),
+                    Double.doubleToLongBits(pm.clockRateGHz()));
+        }
+    }
+
+    private record ResourceKey(long ramMiB, int cpuCores) {
+        private static ResourceKey of(VirtualMachine vm) {
+            return new ResourceKey(vm.ramRequiredMiB(), vm.cpuRequiredCores());
+        }
     }
 
 }
