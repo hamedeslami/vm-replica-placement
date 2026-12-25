@@ -11,6 +11,34 @@ import static org.junit.jupiter.api.Assertions.*;
 class MetaheuristicPlacementAlgorithmsTest {
 
     @Test
+    void constructiveInitializerReturnsDeterministicFeasibleDiversePopulation() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+
+        var first = FeasiblePlacementInitializer.createPopulation(dataset, 8, 991L);
+        var second = FeasiblePlacementInitializer.createPopulation(dataset, 8, 991L);
+        ConstraintValidator validator = new ConstraintValidator();
+
+        assertEquals(8, first.size());
+        assertEquals(first.size(), second.size());
+        for (int i = 0; i < first.size(); i++) {
+            assertTrue(validator.isFeasible(dataset, first.get(i)));
+            assertArrayEquals(first.get(i).toArray(), second.get(i).toArray());
+        }
+        assertTrue(first.stream().map(solution -> java.util.Arrays.toString(solution.toArray()))
+                        .distinct().count() > 1,
+                "Group-level diversification should produce more than one initial placement");
+    }
+
+    @Test
+    void constructiveInitializerRejectsInvalidPopulationSize() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+        assertThrows(IllegalArgumentException.class,
+                () -> FeasiblePlacementInitializer.createPopulation(dataset, 0, 1L));
+    }
+
+    @Test
     void mopsoReturnsFeasibleScenario1Placement() {
         Dataset dataset = DatasetGenerator.generate(
                 new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
