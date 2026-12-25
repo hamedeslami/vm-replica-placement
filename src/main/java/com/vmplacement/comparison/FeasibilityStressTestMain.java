@@ -7,28 +7,36 @@ import com.vmplacement.constraints.ConstraintValidator;
 import com.vmplacement.dataset.DatasetGenerator;
 import com.vmplacement.model.Dataset;
 import com.vmplacement.model.PlacementSolution;
+import com.vmplacement.objectives.ObjectiveEvaluator;
+import com.vmplacement.objectives.ObjectiveValues;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * Multi-seed feasibility and reproducibility stress runner.
  *
- * Every accepted dataset is shared by all six algorithms. Dataset-generation
- * rejections are recorded separately from algorithm failures. Metaheuristics
- * are judged on every solution they report, not only their selected compromise.
+ * Every accepted dataset is shared by all six algorithms. Each algorithm is
+ * executed twice with the same seed and configuration. Repeatability compares
+ * the complete reported solution set (chromosomes and objective vectors),
+ * independently of solution ordering.
  */
 public final class FeasibilityStressTestMain {
     private FeasibilityStressTestMain() {}
 
     private record Row(long seed, String algorithm, boolean datasetGenerated,
                        String status, int reportedSolutions, int feasibleSolutions,
-                       boolean allReportedSolutionsFeasible, double runtimeMs, String error) {}
+                       boolean allReportedSolutionsFeasible, boolean reproducible,
+                       double runtimeMs, double repeatRuntimeMs, String error) {}
+
+    private record Run(List<PlacementSolution> solutions, double runtimeMs) {}
 
     public static void main(String[] args) throws IOException {
         long firstSeed = longArg(args, 0, 1L);
@@ -48,7 +56,7 @@ public final class FeasibilityStressTestMain {
         ConstraintValidator validator = new ConstraintValidator();
         List<Row> rows = new ArrayList<>();
         System.out.printf(Locale.ROOT,
-                "Multi-seed feasibility: firstSeed=%d, seedCount=%d, generations=%d, population=%d, primaryVMs=%d, PMs=%d%n",
+                "Multi-seed feasibility + reproducibility: firstSeed=%d, seedCount=%d, generations=%d, population=%d, primaryVMs=%d, PMs=%d%n",
                 firstSeed, seedCount, generations, population, primaryVms, physicalMachines);
 
         for (int offset = 0; offset < seedCount; offset++) {
@@ -61,18 +69,30 @@ public final class FeasibilityStressTestMain {
                 String reason = concise(ex);
                 for (String algorithm : algorithms()) {
                     rows.add(new Row(seed, algorithm, false, "DATASET_REJECTED",
-                            0, 0, false, 0.0, reason));
+                            0, 0, false, false, 0.0, 0.0, reason));
                 }
                 System.out.printf("Seed %d: dataset rejected: %s%n", seed, reason);
                 continue;
             }
 
-            runGreedy(rows, dataset, seed, GreedyPlacementAlgorithms.Strategy.FIRST_FIT, validator);
-            runGreedy(rows, dataset, seed, GreedyPlacementAlgorithms.Strategy.NEXT_FIT, validator);
-            runGreedy(rows, dataset, seed, GreedyPlacementAlgorithms.Strategy.BEST_FIT, validator);
-            runPso(rows, dataset, seed, generations, population, validator);
-            runMoead(rows, dataset, seed, generations, population, validator);
-            runNsga3(rows, dataset, seed, generations, population, validator);
+            runRepeated(rows, dataset, seed, "FIRST_FIT", validator,
+                    () -> GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.FIRST_FIT));
+            runRepeated(rows, dataset, seed, "NEXT_FIT", validator,
+                    () -> GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.NEXT_FIT));
+            runRepeated(rows, dataset, seed, "BEST_FIT", validator,
+                    () -> GreedyPlacementAlgorithms.solve(dataset, GreedyPlacementAlgorithms.Strategy.BEST_FIT));
+            runRepeated(rows, dataset, seed, "PSO", validator,
+                    () -> MetaheuristicPlacementAlgorithms.psoResult(dataset, generations, population, seed)
+                            .paretoFront().stream().map(SolutionResult::solution).toList());
+            runRepeated(rows, dataset, seed, "MOEA_D", validator,
+                    () -> MetaheuristicPlacementAlgorithms.moeadResult(dataset, generations, population, seed)
+                            .paretoFront().stream().map(SolutionResult::solution).toList());
+            runRepeated(rows, dataset, seed, "NSGA_III", validator, () -> {
+                NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
+                        1.0 / dataset.numberOfVms(), 20.0, 100, seed);
+                return new NSGA3Optimizer(dataset, config).optimize()
+                        .paretoFront().stream().map(SolutionResult::solution).toList();
+            });
 
             if ((offset + 1) % 10 == 0 || offset + 1 == seedCount) {
                 System.out.printf("Completed seeds: %d/%d%n", offset + 1, seedCount);
@@ -82,92 +102,90 @@ public final class FeasibilityStressTestMain {
         writeCsv(csv, rows);
         printSummary(rows, seedCount);
         System.out.println("CSV: " + csv.toAbsolutePath());
-        System.out.println("Feasibility rate denominator: successfully generated datasets only.");
-        System.out.println("A metaheuristic run is feasible only if every solution in its reported front is feasible.");
+        System.out.println("Feasibility denominator: successfully generated datasets only.");
+        System.out.println("Reproducibility requires exact equality of sorted chromosome + objective fingerprints.");
+        System.out.println("Each algorithm is run twice; runtime_ms and repeat_runtime_ms are measured separately.");
     }
 
-    private static void runGreedy(List<Row> rows, Dataset dataset, long seed,
-                                  GreedyPlacementAlgorithms.Strategy strategy,
-                                  ConstraintValidator validator) {
-        long start = System.nanoTime();
+    private static void runRepeated(List<Row> rows, Dataset dataset, long seed, String algorithm,
+                                    ConstraintValidator validator,
+                                    Supplier<List<PlacementSolution>> execution) {
+        Run first;
         try {
-            PlacementSolution solution = GreedyPlacementAlgorithms.solve(dataset, strategy);
-            addResult(rows, seed, strategy.name(), List.of(solution), elapsed(start), validator, dataset);
+            first = execute(execution);
         } catch (RuntimeException ex) {
-            rows.add(failed(seed, strategy.name(), elapsed(start), ex));
+            rows.add(failed(seed, algorithm, "ALGORITHM_FAILURE", 0.0, 0.0, ex));
+            return;
         }
-    }
 
-    private static void runPso(List<Row> rows, Dataset dataset, long seed, int generations,
-                               int population, ConstraintValidator validator) {
-        long start = System.nanoTime();
+        Run repeated;
         try {
-            MetaheuristicPlacementResult result =
-                    MetaheuristicPlacementAlgorithms.psoResult(dataset, generations, population, seed);
-            addResult(rows, seed, "PSO",
-                    result.paretoFront().stream().map(SolutionResult::solution).toList(),
-                    elapsed(start), validator, dataset);
+            repeated = execute(execution);
         } catch (RuntimeException ex) {
-            rows.add(failed(seed, "PSO", elapsed(start), ex));
+            rows.add(failed(seed, algorithm, "REPEAT_FAILURE",
+                    first.runtimeMs(), 0.0, ex));
+            return;
         }
-    }
 
-    private static void runMoead(List<Row> rows, Dataset dataset, long seed, int generations,
-                                 int population, ConstraintValidator validator) {
-        long start = System.nanoTime();
-        try {
-            MetaheuristicPlacementResult result =
-                    MetaheuristicPlacementAlgorithms.moeadResult(dataset, generations, population, seed);
-            addResult(rows, seed, "MOEA_D",
-                    result.paretoFront().stream().map(SolutionResult::solution).toList(),
-                    elapsed(start), validator, dataset);
-        } catch (RuntimeException ex) {
-            rows.add(failed(seed, "MOEA_D", elapsed(start), ex));
-        }
-    }
-
-    private static void runNsga3(List<Row> rows, Dataset dataset, long seed, int generations,
-                                 int population, ConstraintValidator validator) {
-        long start = System.nanoTime();
-        try {
-            NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
-                    1.0 / dataset.numberOfVms(), 20.0, 100, seed);
-            List<PlacementSolution> front = new NSGA3Optimizer(dataset, config).optimize()
-                    .paretoFront().stream().map(SolutionResult::solution).toList();
-            addResult(rows, seed, "NSGA_III", front, elapsed(start), validator, dataset);
-        } catch (RuntimeException ex) {
-            rows.add(failed(seed, "NSGA_III", elapsed(start), ex));
-        }
-    }
-
-    private static void addResult(List<Row> rows, long seed, String algorithm,
-                                  List<PlacementSolution> solutions, double runtime,
-                                  ConstraintValidator validator, Dataset dataset) {
+        List<PlacementSolution> firstSolutions = first.solutions();
+        List<PlacementSolution> repeatedSolutions = repeated.solutions();
         int feasible = 0;
-        for (PlacementSolution solution : solutions) {
+        for (PlacementSolution solution : firstSolutions) {
             if (validator.isFeasible(dataset, solution)) feasible++;
         }
-        boolean allFeasible = !solutions.isEmpty() && feasible == solutions.size();
-        rows.add(new Row(seed, algorithm, true,
-                solutions.isEmpty() ? "EMPTY_RESULT" : allFeasible ? "FEASIBLE" : "INFEASIBLE_RESULT",
-                solutions.size(), feasible, allFeasible, runtime, ""));
+        boolean allFeasible = !firstSolutions.isEmpty() && feasible == firstSolutions.size();
+        boolean reproducible = !firstSolutions.isEmpty() && !repeatedSolutions.isEmpty()
+                && fingerprint(dataset, firstSolutions).equals(fingerprint(dataset, repeatedSolutions));
+
+        String status;
+        if (firstSolutions.isEmpty() || repeatedSolutions.isEmpty()) status = "EMPTY_RESULT";
+        else if (!allFeasible) status = "INFEASIBLE_RESULT";
+        else if (!reproducible) status = "NON_REPRODUCIBLE";
+        else status = "FEASIBLE_REPRODUCIBLE";
+
+        rows.add(new Row(seed, algorithm, true, status, firstSolutions.size(), feasible,
+                allFeasible, reproducible, first.runtimeMs(), repeated.runtimeMs(), ""));
     }
 
-    private static Row failed(long seed, String algorithm, double runtime, RuntimeException ex) {
-        return new Row(seed, algorithm, true, "ALGORITHM_FAILURE",
-                0, 0, false, runtime, concise(ex));
+    private static Run execute(Supplier<List<PlacementSolution>> execution) {
+        long start = System.nanoTime();
+        List<PlacementSolution> solutions = List.copyOf(execution.get());
+        return new Run(solutions, elapsed(start));
+    }
+
+    /**
+     * Canonicalizes a front without depending on its iteration order.
+     * Chromosome identity is included so equal objective vectors cannot hide
+     * different placements.
+     */
+    static List<String> fingerprint(Dataset dataset, List<PlacementSolution> solutions) {
+        ObjectiveEvaluator evaluator = new ObjectiveEvaluator();
+        return solutions.stream().map(solution -> {
+            ObjectiveValues values = evaluator.evaluate(dataset, solution);
+            return Arrays.toString(solution.toArray()) + "|"
+                    + Double.toHexString(values.activePhysicalMachines()) + "|"
+                    + Double.toHexString(values.totalReplicaDistance()) + "|"
+                    + Double.toHexString(values.performanceDegradationCount());
+        }).sorted().toList();
+    }
+
+    private static Row failed(long seed, String algorithm, String status,
+                              double runtime, double repeatRuntime, RuntimeException ex) {
+        return new Row(seed, algorithm, true, status, 0, 0, false, false,
+                runtime, repeatRuntime, concise(ex));
     }
 
     private static void writeCsv(Path path, List<Row> rows) throws IOException {
         if (path.getParent() != null) Files.createDirectories(path.getParent());
         try (BufferedWriter writer = Files.newBufferedWriter(path)) {
             writer.write("seed,algorithm,dataset_generated,status,reported_solutions,feasible_solutions,"
-                    + "all_reported_solutions_feasible,runtime_ms,error\n");
+                    + "all_reported_solutions_feasible,reproducible,runtime_ms,repeat_runtime_ms,error\n");
             for (Row row : rows) {
-                writer.write(String.format(Locale.ROOT, "%d,%s,%s,%s,%d,%d,%s,%.3f,\"%s\"%n",
+                writer.write(String.format(Locale.ROOT, "%d,%s,%s,%s,%d,%d,%s,%s,%.3f,%.3f,\"%s\"%n",
                         row.seed(), row.algorithm(), row.datasetGenerated(), row.status(),
                         row.reportedSolutions(), row.feasibleSolutions(),
-                        row.allReportedSolutionsFeasible(), row.runtimeMs(),
+                        row.allReportedSolutionsFeasible(), row.reproducible(),
+                        row.runtimeMs(), row.repeatRuntimeMs(),
                         row.error().replace("\"", "\"\"")));
             }
         }
@@ -183,11 +201,14 @@ public final class FeasibilityStressTestMain {
             List<Row> group = rows.stream().filter(r -> r.algorithm().equals(algorithm))
                     .filter(Row::datasetGenerated).toList();
             long feasible = group.stream().filter(Row::allReportedSolutionsFeasible).count();
-            long failures = group.stream().filter(r -> !r.status().equals("FEASIBLE")).count();
-            double rate = group.isEmpty() ? 0.0 : 100.0 * feasible / group.size();
+            long reproducible = group.stream().filter(Row::reproducible).count();
+            long failures = group.stream().filter(r -> !r.status().equals("FEASIBLE_REPRODUCIBLE")).count();
+            double feasibilityRate = group.isEmpty() ? 0.0 : 100.0 * feasible / group.size();
+            double reproducibilityRate = group.isEmpty() ? 0.0 : 100.0 * reproducible / group.size();
             System.out.printf(Locale.ROOT,
-                    "%-10s | attempted=%d | fullyFeasible=%d | failuresOrInvalid=%d | feasibilityRate=%.2f%%%n",
-                    algorithm, group.size(), feasible, failures, rate);
+                    "%-10s | attempted=%d | fullyFeasible=%d | reproducible=%d | failuresOrInvalid=%d | feasibilityRate=%.2f%% | reproducibilityRate=%.2f%%%n",
+                    algorithm, group.size(), feasible, reproducible, failures,
+                    feasibilityRate, reproducibilityRate);
         }
     }
 
