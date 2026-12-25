@@ -60,39 +60,54 @@ public final class GreedyPlacementAlgorithms {
         return solution;
     }
 
+    /**
+     * Iterative group placement. Each primary and its replicas are treated as an
+     * atomic group, but the algorithm does not recursively revisit earlier
+     * primary groups. This keeps the greedy baselines bounded in stack usage at
+     * paper scale; only the usually small replica list uses local backtracking.
+     */
     private static boolean placeGroups(Dataset dataset, Strategy strategy, List<Integer> order,
                                        int groupIndex, int nextFitCursor, State state, Search search) {
-        if (groupIndex == order.size()) return true;
-        if (++search.nodes > search.budget) return false;
+        int cursor = nextFitCursor;
 
-        int primaryId = order.get(groupIndex);
-        for (int primaryPm : orderedCandidates(dataset, primaryId, strategy, nextFitCursor, state)) {
-            if (!hasCapacity(dataset, primaryId, primaryPm, state)) continue;
+        for (int i = groupIndex; i < order.size(); i++) {
+            if (++search.nodes > search.budget) return false;
 
-            // Snapshot the complete placement state. A replica group may be placed
-            // successfully, while a later primary group fails; in that case every
-            // assignment and capacity counter from this branch must be rolled back.
-            State snapshot = new State(state.hosts.clone(), state.ramUsed.clone(), state.cpuUsed.clone());
-            assign(dataset, primaryId, primaryPm, state);
+            int primaryId = order.get(i);
+            boolean groupPlaced = false;
 
-            int replicaCursor = strategy == Strategy.NEXT_FIT
-                    ? (primaryPm + 1) % dataset.numberOfPms() : 0;
-            int[] lastReplicaPm = {-1};
-            if (placeReplicas(dataset, strategy, dataset.replicasOf(primaryId), 0,
-                    primaryPm, replicaCursor, state, lastReplicaPm, search)) {
-                int nextCursor = strategy == Strategy.NEXT_FIT
-                        ? ((lastReplicaPm[0] >= 0 ? lastReplicaPm[0] : primaryPm) + 1) % dataset.numberOfPms()
-                        : nextFitCursor;
-                if (placeGroups(dataset, strategy, order, groupIndex + 1, nextCursor, state, search)) {
-                    return true;
+            for (int primaryPm : orderedCandidates(dataset, primaryId, strategy, cursor, state)) {
+                if (!hasCapacity(dataset, primaryId, primaryPm, state)) continue;
+
+                assign(dataset, primaryId, primaryPm, state);
+
+                int replicaCursor = strategy == Strategy.NEXT_FIT
+                        ? (primaryPm + 1) % dataset.numberOfPms() : 0;
+                int[] lastReplicaPm = {-1};
+                boolean replicasPlaced = placeReplicas(dataset, strategy,
+                        dataset.replicasOf(primaryId), 0, primaryPm, replicaCursor,
+                        state, lastReplicaPm, search);
+
+                if (replicasPlaced) {
+                    if (strategy == Strategy.NEXT_FIT) {
+                        int lastPm = lastReplicaPm[0] >= 0 ? lastReplicaPm[0] : primaryPm;
+                        cursor = (lastPm + 1) % dataset.numberOfPms();
+                    }
+                    groupPlaced = true;
+                    break;
                 }
+
+                // placeReplicas rolls back its own partial assignments.
+                unassign(dataset, primaryId, primaryPm, state);
+                if (search.nodes > search.budget) return false;
             }
-            System.arraycopy(snapshot.hosts, 0, state.hosts, 0, state.hosts.length);
-            System.arraycopy(snapshot.ramUsed, 0, state.ramUsed, 0, state.ramUsed.length);
-            System.arraycopy(snapshot.cpuUsed, 0, state.cpuUsed, 0, state.cpuUsed.length);
-            if (search.nodes > search.budget) return false;
+
+            // A constructive greedy baseline may fail on a fragmented dataset.
+            // It must report that honestly rather than performing exponential
+            // cross-group search that makes large experiments impractical.
+            if (!groupPlaced) return false;
         }
-        return false;
+        return true;
     }
 
     private static boolean placeReplicas(Dataset dataset, Strategy strategy, List<Integer> replicas,
