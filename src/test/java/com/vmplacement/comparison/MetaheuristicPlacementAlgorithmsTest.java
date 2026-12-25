@@ -138,4 +138,81 @@ class MetaheuristicPlacementAlgorithmsTest {
                 MetaheuristicPlacementAlgorithms.shouldUpdatePersonalBest(0, actualRandom));
     }
 
+
+    @Test
+    void moeadGeneratesThreeObjectiveSimplexWeights() {
+        double[][] weights = MetaheuristicPlacementAlgorithms.simplexWeights(25);
+
+        assertEquals(28, weights.length);
+        for (double[] weight : weights) {
+            assertEquals(1.0, weight[0] + weight[1] + weight[2], 1e-12);
+            for (double component : weight) {
+                assertTrue(component >= 0.0 && component <= 1.0);
+            }
+        }
+        assertTrue(java.util.Arrays.stream(weights).anyMatch(w -> w[0] == 1.0));
+        assertTrue(java.util.Arrays.stream(weights).anyMatch(w -> w[1] == 1.0));
+        assertTrue(java.util.Arrays.stream(weights).anyMatch(w -> w[2] == 1.0));
+    }
+
+    @Test
+    void moeadBuildsEuclideanNeighborhoodsIncludingSelf() {
+        double[][] weights = MetaheuristicPlacementAlgorithms.simplexWeights(10);
+        int[][] neighborhoods = MetaheuristicPlacementAlgorithms.buildNeighborhoods(weights, 4);
+
+        assertEquals(weights.length, neighborhoods.length);
+        for (int i = 0; i < neighborhoods.length; i++) {
+            assertEquals(4, neighborhoods[i].length);
+            assertEquals(i, neighborhoods[i][0]);
+            assertEquals(4, java.util.Arrays.stream(neighborhoods[i]).distinct().count());
+        }
+    }
+
+    @Test
+    void moeadTchebycheffUsesAllObjectivesAndNormalization() {
+        double[] ideal = {10, 100, 0};
+        double[] nadir = {20, 300, 10};
+        double[] weights = {0.5, 0.25, 0.25};
+
+        double scoreA = MetaheuristicPlacementAlgorithms.tchebycheff(
+                new double[]{15, 150, 5}, weights, ideal, nadir);
+        double scoreB = MetaheuristicPlacementAlgorithms.tchebycheff(
+                new double[]{15, 150, 10}, weights, ideal, nadir);
+
+        assertTrue(scoreB > scoreA);
+    }
+
+    @Test
+    void moeadReturnsFeasibleScenario1Placement() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+
+        PlacementSolution result = MetaheuristicPlacementAlgorithms.moead(dataset, 12, 25, 9876L);
+
+        assertTrue(new ConstraintValidator().isFeasible(dataset, result));
+        assertEquals(dataset.numberOfVms(), result.size());
+    }
+
+    @Test
+    void moeadIsDeterministicForSameSeedAndConfiguration() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+
+        PlacementSolution first = MetaheuristicPlacementAlgorithms.moead(dataset, 8, 12, 456L);
+        PlacementSolution second = MetaheuristicPlacementAlgorithms.moead(dataset, 8, 12, 456L);
+
+        assertArrayEquals(first.toArray(), second.toArray());
+    }
+
+    @Test
+    void moeadRejectsInvalidConfiguration() {
+        Dataset dataset = DatasetGenerator.generate(
+                new DatasetGenerator.Config(20, 50, 0.25, 100.0, 20261225L));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> MetaheuristicPlacementAlgorithms.moead(dataset, -1, 10, 1L));
+        assertThrows(IllegalArgumentException.class,
+                () -> MetaheuristicPlacementAlgorithms.moead(dataset, 1, 2, 1L));
+    }
+
 }
