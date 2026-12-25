@@ -32,7 +32,7 @@ public final class ComparisonExperimentMain {
             long objectiveEvaluations, int generations, int populationSize,
             long seed, int primaryVms, int replicas, int physicalMachines, double maxDistance,
             long repairAttempts, long repairFailures, long repairFallbacks,
-            long repairInvalidVmCount, long repairPmCandidatesExamined, long repairProfileBuilds
+            long repairInvalidVmsFlagged, long repairPmCandidatesExamined, long repairProfileBuilds
     ) {}
 
     public static void main(String[] args) throws IOException {
@@ -121,7 +121,7 @@ public final class ComparisonExperimentMain {
         double nsgaElapsed = millis(nsgaStart);
         NSGA3Optimizer.RepairDiagnostics repairDiagnostics = nsgaOptimizer.repairDiagnostics();
         System.out.printf(Locale.ROOT,
-                "NSGA-III repair diagnostics: attempts=%d | failed=%d | fallback=%d | invalidVMs=%d | "
+                "NSGA-III repair diagnostics: attempts=%d | failed=%d | fallback=%d | invalidVMs-flagged=%d | "
                         + "PM-candidates-examined=%d | profile-cache-builds=%d%n",
                 repairDiagnostics.repairCalls(), repairDiagnostics.failedRepairs(),
                 repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsReinserted(),
@@ -259,7 +259,7 @@ public final class ComparisonExperimentMain {
                     + "unique_final_objective_vectors,selected,active_pms,replica_distance,"
                     + "degradation_count,feasible,runtime_ms,objective_evaluations,generations,"
                     + "population_size,seed,primary_vms,replicas,physical_machines,max_distance,selection_policy,"
-                    + "repair_attempts,repair_failures,repair_fallbacks,repair_invalid_vm_count,"
+                    + "repair_attempts,repair_failures,repair_fallbacks,repair_invalid_vms_flagged,"
                     + "repair_pm_candidates_examined,repair_profile_builds\n");
             for (Row row : rows) {
                 ObjectiveValues v = row.objectives();
@@ -274,7 +274,7 @@ public final class ComparisonExperimentMain {
                         Double.isNaN(row.maxDistance()) ? "" : Double.toString(row.maxDistance()),
                         selectionPolicy(row.algorithm()),
                         row.repairAttempts(), row.repairFailures(), row.repairFallbacks(),
-                        row.repairInvalidVmCount(), row.repairPmCandidatesExamined(),
+                        row.repairInvalidVmsFlagged(), row.repairPmCandidatesExamined(),
                         row.repairProfileBuilds()));
             }
         }
