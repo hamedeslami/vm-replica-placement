@@ -80,6 +80,10 @@ The project now includes a dependency-free integer-coded NSGA-III implementation
 - Three independent minimization objectives; no weighted sum is used by NSGA-III.
 - Feasibility is restored after variation using `SolutionRepair`; if repair reaches a dead end, the algorithm falls back to a known-feasible seed individual rather than repeatedly repairing fully random chromosomes.
 
+For repeated large-dataset repairs, `SolutionRepair` precomputes host-eligibility counts for each distinct PM hardware profile and VM resource profile, plus each PM's normalized capability score, once per dataset. It reuses these dataset-only values across offspring repairs; dynamic RAM/CPU availability and all feasibility checks are still evaluated against the current partial placement. The cache is intended to remove repeated nested PM scans without changing repair candidate ranking or tie-breaking.
+
+The comparison runner prints NSGA-III progress at approximately ten evenly spaced checkpoints. Its CSV appends repair diagnostics: number of repair calls, failed repairs, fallbacks to the fixed feasible seed, VMs flagged for reinsertion, PM candidates examined, and profile-cache builds. These metrics make it possible to distinguish useful offspring repair from repeated fallback to the same seed.
+
 `NSGA3Config` exposes population size, generations, reference divisions, crossover and mutation
 parameters, repair retries, and random seed. Parameters not explicitly fixed by the paper are
 configuration choices and must be reported in experiment results. The `Main` class uses a small
