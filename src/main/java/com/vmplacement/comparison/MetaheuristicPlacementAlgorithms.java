@@ -59,7 +59,7 @@ public final class MetaheuristicPlacementAlgorithms {
                 addToArchive(archive, candidate, objectives, archiveCapacity);
 
                 int relation = dominance(objectives, personalBestObjectives[i]);
-                if (relation < 0 || (relation == 0 && random.nextBoolean())) {
+                if (shouldUpdatePersonalBest(relation, random)) {
                     personalBest[i] = candidate.toArray();
                     personalBestObjectives[i] = objectives.clone();
                 }
@@ -72,10 +72,21 @@ public final class MetaheuristicPlacementAlgorithms {
         return selectBalancedCompromise(archive).solution().copy();
     }
 
-    private record ArchiveEntry(PlacementSolution solution, double[] objectives) {}
+    record ArchiveEntry(PlacementSolution solution, double[] objectives) {}
 
     /** -1 means a dominates b, +1 means b dominates a, 0 means incomparable/equal. */
-    private static int dominance(double[] a, double[] b) {
+    static boolean shouldUpdatePersonalBest(int relation, Random random) {
+        return relation < 0 || (relation == 0 && random.nextBoolean());
+    }
+
+    static boolean objectivesEquivalent(double[] a, double[] b) {
+        for (int i = 0; i < 3; i++) {
+            if (Math.abs(a[i] - b[i]) > 1e-9) return false;
+        }
+        return true;
+    }
+
+    static int dominance(double[] a, double[] b) {
         boolean aBetter = false, bBetter = false;
         for (int i = 0; i < 3; i++) {
             if (a[i] < b[i] - 1e-9) aBetter = true;
@@ -86,10 +97,11 @@ public final class MetaheuristicPlacementAlgorithms {
         return 0;
     }
 
-    private static void addToArchive(List<ArchiveEntry> archive, PlacementSolution solution,
+    static void addToArchive(List<ArchiveEntry> archive, PlacementSolution solution,
                                      double[] objectives, int capacity) {
         for (ArchiveEntry entry : archive) {
             if (Arrays.equals(entry.solution().toArray(), solution.toArray())) return;
+            if (objectivesEquivalent(entry.objectives(), objectives)) return;
             if (dominance(entry.objectives(), objectives) < 0) return;
         }
         archive.removeIf(entry -> dominance(objectives, entry.objectives()) < 0);
@@ -97,7 +109,7 @@ public final class MetaheuristicPlacementAlgorithms {
         while (archive.size() > capacity) archive.remove(leastCrowdedIndex(archive));
     }
 
-    private static ArchiveEntry selectLeader(List<ArchiveEntry> archive, Random random) {
+    static ArchiveEntry selectLeader(List<ArchiveEntry> archive, Random random) {
         if (archive.size() == 1) return archive.get(0);
         double[] crowding = crowdingDistances(archive);
         int a = random.nextInt(archive.size());
@@ -107,7 +119,7 @@ public final class MetaheuristicPlacementAlgorithms {
         return archive.get(random.nextBoolean() ? a : b);
     }
 
-    private static int leastCrowdedIndex(List<ArchiveEntry> archive) {
+    static int leastCrowdedIndex(List<ArchiveEntry> archive) {
         double[] crowding = crowdingDistances(archive);
         int worst = 0;
         for (int i = 1; i < crowding.length; i++) {
@@ -116,7 +128,7 @@ public final class MetaheuristicPlacementAlgorithms {
         return worst;
     }
 
-    private static double[] crowdingDistances(List<ArchiveEntry> entries) {
+    static double[] crowdingDistances(List<ArchiveEntry> entries) {
         int size = entries.size();
         double[] distances = new double[size];
         if (size <= 2) {
