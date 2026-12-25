@@ -124,7 +124,7 @@ public final class ComparisonExperimentMain {
                 "NSGA-III repair diagnostics: attempts=%d | failed=%d | fallback=%d | invalidVMs-flagged=%d | "
                         + "PM-candidates-examined=%d | profile-cache-builds=%d%n",
                 repairDiagnostics.repairCalls(), repairDiagnostics.failedRepairs(),
-                repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsReinserted(),
+                repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsFlagged(),
                 repairDiagnostics.pmCandidatesExamined(), repairDiagnostics.profileBuilds());
         List<com.vmplacement.algorithm.SolutionResult> reportedFront = nsgaResult.paretoFront();
         List<ObjectiveValues> frontObjectives = reportedFront.stream()
@@ -142,7 +142,7 @@ public final class ComparisonExperimentMain {
                     generations, population, seed, primaryVms, dataset.numberOfReplicas(),
                     physicalMachines, maxDistance,
                     repairDiagnostics.repairCalls(), repairDiagnostics.failedRepairs(),
-                    repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsReinserted(),
+                    repairDiagnostics.fallbackPlacements(), repairDiagnostics.invalidVmsFlagged(),
                     repairDiagnostics.pmCandidatesExamined(), repairDiagnostics.profileBuilds()));
             index++;
         }
