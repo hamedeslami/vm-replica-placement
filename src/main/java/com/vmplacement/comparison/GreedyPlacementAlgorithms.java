@@ -47,6 +47,7 @@ public final class GreedyPlacementAlgorithms {
                 .thenComparingInt(Integer::intValue));
 
         int nextFitCursor = 0;
+        int processedGroups = 0;
         for (int primaryId : primaryOrder) {
             List<Integer> replicas = dataset.replicasOf(primaryId);
             int[] groupVmIds = new int[replicas.size() + 1];
@@ -82,6 +83,11 @@ public final class GreedyPlacementAlgorithms {
 
             int lastHost = groupHosts[groupHosts.length - 1];
             if (strategy == Strategy.NEXT_FIT) nextFitCursor = (lastHost + 1) % pmCount;
+            processedGroups++;
+            if (processedGroups % 500 == 0 || processedGroups == primaryOrder.size()) {
+                System.out.printf("%s progress: %d/%d primary groups%n",
+                        strategy, processedGroups, primaryOrder.size());
+            }
         }
 
         PlacementSolution solution = new PlacementSolution(hosts);
@@ -133,18 +139,48 @@ public final class GreedyPlacementAlgorithms {
                                            int cursor, State state) {
         int pmCount = dataset.numberOfPms();
         int start = strategy == Strategy.NEXT_FIT ? Math.floorMod(cursor, pmCount) : 0;
-        Integer[] order = new Integer[pmCount];
+        int[] order = new int[pmCount];
         for (int i = 0; i < pmCount; i++) order[i] = (start + i) % pmCount;
 
+        // Preserve BEST_FIT semantics while avoiding Integer boxing and comparator
+        // allocation for every VM. Primitive quicksort orders by the same score,
+        // with PM id as the deterministic tie-breaker.
         if (strategy == Strategy.BEST_FIT) {
-            Arrays.sort(order, Comparator
-                    .comparingDouble((Integer pmId) -> residualCapacityScore(dataset, vmId, pmId, state))
-                    .thenComparingInt(Integer::intValue));
+            double[] scores = new double[pmCount];
+            for (int i = 0; i < pmCount; i++) {
+                scores[i] = residualCapacityScore(dataset, vmId, order[i], state);
+            }
+            sortByScore(order, scores, 0, pmCount - 1);
         }
+        return order;
+    }
 
-        int[] result = new int[pmCount];
-        for (int i = 0; i < pmCount; i++) result[i] = order[i];
-        return result;
+    private static void sortByScore(int[] ids, double[] scores, int low, int high) {
+        int i = low;
+        int j = high;
+        double pivotScore = scores[(low + high) >>> 1];
+        int pivotId = ids[(low + high) >>> 1];
+        while (i <= j) {
+            while (compare(scores[i], ids[i], pivotScore, pivotId) < 0) i++;
+            while (compare(scores[j], ids[j], pivotScore, pivotId) > 0) j--;
+            if (i <= j) {
+                double score = scores[i];
+                scores[i] = scores[j];
+                scores[j] = score;
+                int id = ids[i];
+                ids[i] = ids[j];
+                ids[j] = id;
+                i++;
+                j--;
+            }
+        }
+        if (low < j) sortByScore(ids, scores, low, j);
+        if (i < high) sortByScore(ids, scores, i, high);
+    }
+
+    private static int compare(double scoreA, int idA, double scoreB, int idB) {
+        int scoreComparison = Double.compare(scoreA, scoreB);
+        return scoreComparison != 0 ? scoreComparison : Integer.compare(idA, idB);
     }
 
     private static double residualCapacityScore(Dataset dataset, int vmId, int pmId, State state) {
