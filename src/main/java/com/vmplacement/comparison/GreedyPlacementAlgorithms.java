@@ -12,7 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Group-aware constructive baselines for Scenario 1.
+ * Group-aware constructive baselines for the strict replica hardware rule.
  *
  * A primary and all of its replicas are placed as one atomic group because
  * replica eligibility depends on the primary's host. The algorithm never
@@ -77,7 +77,7 @@ public final class GreedyPlacementAlgorithms {
             if (!committed) {
                 throw new IllegalStateException(strategy
                         + " constructive heuristic could not place primary group " + primaryId
-                        + " under Scenario 1. This is a heuristic failure, not proof that the dataset is infeasible.");
+                        + " under the strict replica hardware rule. This is a heuristic failure, not proof that the dataset is infeasible.");
             }
 
             int lastHost = groupHosts[groupHosts.length - 1];
