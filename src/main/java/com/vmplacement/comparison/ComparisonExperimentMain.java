@@ -154,7 +154,7 @@ public final class ComparisonExperimentMain {
 
     private static void addSingle(List<Row> rows, String name, PlacementSolution solution,
                                   double runtimeMs, long evaluations, int generations, int population,
-                                  long seed, Dataset dataset, ObjectiveEvaluator evaluator,
+                                  long seed, double maxDistance, Dataset dataset, ObjectiveEvaluator evaluator,
                                   ConstraintValidator validator) {
         rows.add(new Row(name, 1, 1, true, evaluator.evaluate(dataset, solution),
                 validator.isFeasible(dataset, solution), runtimeMs, evaluations, generations,
