@@ -53,6 +53,7 @@ public final class FeasiblePlacementInitializer {
 
         Random random = new Random(seed);
         int groupCount = dataset.replicaMappings().size();
+        boolean[] primaryTypesWithStrongerHost = findEligiblePrimaryTypes(dataset);
         int movesPerIndividual = Math.max(1, Math.min(8, groupCount / Math.max(1, populationSize / 2)));
 
         for (int individual = 1; individual < populationSize; individual++) {
@@ -63,7 +64,7 @@ public final class FeasiblePlacementInitializer {
             for (int attempt = 0; attempt < attempts && successfulMoves < movesPerIndividual; attempt++) {
                 if (groupCount == 0) break;
                 VmReplicaMapping mapping = dataset.replicaMappings().get(random.nextInt(groupCount));
-                if (tryMoveGroup(dataset, candidate, mapping, state, random)) successfulMoves++;
+                if (tryMoveGroup(dataset, candidate, mapping, state, random, primaryTypesWithStrongerHost)) successfulMoves++;
             }
             if (!validator.isFeasible(dataset, candidate)) {
                 throw new IllegalStateException("Group diversification produced an infeasible initial individual.");
@@ -74,7 +75,8 @@ public final class FeasiblePlacementInitializer {
     }
 
     private static boolean tryMoveGroup(Dataset dataset, PlacementSolution solution,
-                                        VmReplicaMapping mapping, PlacementState state, Random random) {
+                                        VmReplicaMapping mapping, PlacementState state, Random random,
+                                        boolean[] primaryTypesWithStrongerHost) {
         int primaryId = mapping.primaryVmId();
         int[] groupIds = new int[mapping.replicaVmIds().size() + 1];
         groupIds[0] = primaryId;
@@ -90,6 +92,8 @@ public final class FeasiblePlacementInitializer {
         int[] primaryCandidates = shuffledPmIds(dataset.numberOfPms(), random);
         for (int primaryPm : primaryCandidates) {
             if (primaryPm == originalHosts[0] || !state.canAssign(dataset, primaryId, primaryPm)) continue;
+            if (groupIds.length > 1
+                    && !primaryTypesWithStrongerHost[dataset.pm(primaryPm).type()]) continue;
             state.assign(dataset, primaryId, primaryPm);
             int[] newHosts = new int[groupIds.length];
             newHosts[0] = primaryPm;
@@ -133,6 +137,23 @@ public final class FeasiblePlacementInitializer {
             state.unassign(dataset, replicaId, candidatePm);
         }
         return false;
+    }
+
+    private static boolean[] findEligiblePrimaryTypes(Dataset dataset) {
+        boolean[] eligible = new boolean[6];
+        boolean[] checked = new boolean[6];
+        for (PhysicalMachine primary : dataset.physicalMachines()) {
+            int type = primary.type();
+            if (checked[type]) continue;
+            checked[type] = true;
+            for (PhysicalMachine candidate : dataset.physicalMachines()) {
+                if (ConstraintValidator.hardwareStrictlyStronger(candidate, primary)) {
+                    eligible[type] = true;
+                    break;
+                }
+            }
+        }
+        return eligible;
     }
 
     private static int[] shuffledPmIds(int count, Random random) {
