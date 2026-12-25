@@ -186,12 +186,12 @@ public final class ComparisonExperimentMain {
                         row.objectiveEvaluations(), row.generations(), row.populationSize(),
                         row.seed(), row.primaryVms(), row.replicas(), row.physicalMachines(),
                         Double.isNaN(row.maxDistance()) ? "" : Double.toString(row.maxDistance()),
-                        row.algorithm().equals("NSGA_III") ? SELECTION_POLICY : "SINGLE_RETURNED_SOLUTION"));
+                        usesBalancedSelection(row.algorithm()) ? SELECTION_POLICY : "SINGLE_RETURNED_SOLUTION"));
             }
         }
     }
 
-    private static int arg(String[] args, int index, int fallback) {
+    private static boolean usesBalancedSelection(String algorithm) {\n        return algorithm.equals("PSO") || algorithm.equals("MOEA_D") || algorithm.equals("NSGA_III");\n    }\n\n    private static int arg(String[] args, int index, int fallback) {
         return args.length > index ? Integer.parseInt(args[index]) : fallback;
     }
 
