@@ -52,4 +52,90 @@ class MetaheuristicPlacementAlgorithmsTest {
         assertThrows(IllegalArgumentException.class,
                 () -> MetaheuristicPlacementAlgorithms.pso(dataset, 1, 1, 1L));
     }
+
+
+    @Test
+    void mopsoDominanceUsesAllThreeMinimizationObjectives() {
+        assertEquals(-1, MetaheuristicPlacementAlgorithms.dominance(
+                new double[]{2, 4, 1}, new double[]{3, 4, 2}));
+        assertEquals(1, MetaheuristicPlacementAlgorithms.dominance(
+                new double[]{3, 4, 2}, new double[]{2, 4, 1}));
+        assertEquals(0, MetaheuristicPlacementAlgorithms.dominance(
+                new double[]{1, 5, 2}, new double[]{2, 4, 2}));
+    }
+
+    @Test
+    void mopsoArchiveRejectsDominatedAndObjectiveDuplicateEntries() {
+        var archive = new java.util.ArrayList<MetaheuristicPlacementAlgorithms.ArchiveEntry>();
+        var first = new PlacementSolution(new int[]{0, 1});
+        var dominated = new PlacementSolution(new int[]{1, 1});
+        var objectiveDuplicate = new PlacementSolution(new int[]{2, 1});
+
+        MetaheuristicPlacementAlgorithms.addToArchive(archive, first, new double[]{1, 2, 3}, 10);
+        MetaheuristicPlacementAlgorithms.addToArchive(archive, dominated, new double[]{2, 3, 4}, 10);
+        MetaheuristicPlacementAlgorithms.addToArchive(archive, objectiveDuplicate, new double[]{1, 2, 3}, 10);
+
+        assertEquals(1, archive.size());
+        assertArrayEquals(new int[]{0, 1}, archive.get(0).solution().toArray());
+    }
+
+    @Test
+    void mopsoArchiveRemovesPreviouslyStoredDominatedEntries() {
+        var archive = new java.util.ArrayList<MetaheuristicPlacementAlgorithms.ArchiveEntry>();
+        MetaheuristicPlacementAlgorithms.addToArchive(archive,
+                new PlacementSolution(new int[]{0, 0}), new double[]{3, 3, 3}, 10);
+        MetaheuristicPlacementAlgorithms.addToArchive(archive,
+                new PlacementSolution(new int[]{1, 1}), new double[]{2, 2, 2}, 10);
+
+        assertEquals(1, archive.size());
+        assertArrayEquals(new double[]{2, 2, 2}, archive.get(0).objectives());
+    }
+
+    @Test
+    void mopsoArchiveRespectsCapacityAndCrowdingPreservesBoundaryPoints() {
+        var archive = new java.util.ArrayList<MetaheuristicPlacementAlgorithms.ArchiveEntry>();
+        double[][] points = {
+                {0, 4, 4}, {1, 3, 3}, {2, 2, 2}, {3, 1, 1}, {4, 0, 0}
+        };
+        for (int i = 0; i < points.length; i++) {
+            MetaheuristicPlacementAlgorithms.addToArchive(
+                    archive, new PlacementSolution(new int[]{i, 0}), points[i], 3);
+        }
+
+        assertEquals(3, archive.size());
+        double[] distances = MetaheuristicPlacementAlgorithms.crowdingDistances(archive);
+        assertTrue(java.util.Arrays.stream(distances).anyMatch(Double::isInfinite));
+    }
+
+    @Test
+    void mopsoLeaderSelectionFavorsCrowdednessBoundaries() {
+        var archive = new java.util.ArrayList<MetaheuristicPlacementAlgorithms.ArchiveEntry>();
+        double[][] points = {{0, 4, 4}, {1, 3, 3}, {2, 2, 2}, {3, 1, 1}, {4, 0, 0}};
+        for (int i = 0; i < points.length; i++) {
+            archive.add(new MetaheuristicPlacementAlgorithms.ArchiveEntry(
+                    new PlacementSolution(new int[]{i, 0}), points[i]));
+        }
+
+        var random = new java.util.Random(123L);
+        int boundarySelections = 0;
+        for (int i = 0; i < 200; i++) {
+            int[] selected = MetaheuristicPlacementAlgorithms.selectLeader(archive, random)
+                    .solution().toArray();
+            if (selected[0] == 0 || selected[0] == 4) boundarySelections++;
+        }
+        assertTrue(boundarySelections > 100,
+                "Crowding-distance tournament should favor objective-space boundary solutions");
+    }
+
+    @Test
+    void mopsoPersonalBestUpdateRespectsParetoDominance() {
+        assertTrue(MetaheuristicPlacementAlgorithms.shouldUpdatePersonalBest(-1, new java.util.Random(1)));
+        assertFalse(MetaheuristicPlacementAlgorithms.shouldUpdatePersonalBest(1, new java.util.Random(1)));
+
+        var expectedRandom = new java.util.Random(42);
+        var actualRandom = new java.util.Random(42);
+        assertEquals(expectedRandom.nextBoolean(),
+                MetaheuristicPlacementAlgorithms.shouldUpdatePersonalBest(0, actualRandom));
+    }
+
 }
