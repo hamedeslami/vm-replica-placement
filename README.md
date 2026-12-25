@@ -28,7 +28,7 @@ The demo builds a small deterministic dataset, validates an intentionally infeas
 - Explicit primary-to-replica mapping.
 - Dataset validation and symmetric distance matrix.
 - Heterogeneous dataset generator based on the paper's Table 5 PM/VM types and percentages.
-- CPU, RAM, and primary/replica co-location validation.
+- CPU, RAM, primary/replica separation, and strict replica hardware-superiority validation.
 - Deterministic repair procedure inspired by Algorithm 1.
 - JUnit tests for constraints, dataset generation, and repair.
 
