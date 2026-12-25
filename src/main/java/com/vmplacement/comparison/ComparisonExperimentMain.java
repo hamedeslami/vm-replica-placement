@@ -83,7 +83,7 @@ public final class ComparisonExperimentMain {
             }
         }
 
-        System.out.println("%nStarting PSO...");
+        System.out.println("\nStarting PSO...");
         long psoStart = System.nanoTime();
         MetaheuristicPlacementResult psoResult = MetaheuristicPlacementAlgorithms.psoResult(dataset, generations, population, seed);
         double psoElapsed = millis(psoStart);
@@ -95,7 +95,7 @@ public final class ComparisonExperimentMain {
 
         int moeadPopulation = MetaheuristicPlacementAlgorithms.simplexWeights(population).length;
         long moeadEvaluations = (long) moeadPopulation * (generations + 1L);
-        System.out.println("%nStarting MOEA/D...");
+        System.out.println("\nStarting MOEA/D...");
         long moeadStart = System.nanoTime();
         MetaheuristicPlacementResult moeadResult = MetaheuristicPlacementAlgorithms.moeadResult(dataset, generations, population, seed);
         double moeadElapsed = millis(moeadStart);
@@ -105,7 +105,7 @@ public final class ComparisonExperimentMain {
                 moeadResult.uniqueFinalPlacements(), moeadResult.uniqueFinalObjectiveVectors(), moeadElapsed,
                 moeadEvaluations, generations, moeadPopulation, seed, maxDistance, dataset, validator);
 
-        System.out.println("%nStarting NSGA-III...");
+        System.out.println("\nStarting NSGA-III...");
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
         long nsgaStart = System.nanoTime();
