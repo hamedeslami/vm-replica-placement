@@ -33,6 +33,7 @@ public final class MetaheuristicPlacementAlgorithms {
         int pmCount = d.numberOfPms();
         int[][] positions = new int[populationSize][];
         int[][] personalBest = new int[populationSize][];
+        double[][] positionObjectives = new double[populationSize][];
         double[][] personalBestObjectives = new double[populationSize][];
         List<ArchiveEntry> archive = new ArrayList<>();
         int archiveCapacity = Math.max(50, populationSize * 4);
@@ -42,6 +43,7 @@ public final class MetaheuristicPlacementAlgorithms {
             positions[i] = initial.toArray();
             personalBest[i] = initial.toArray();
             personalBestObjectives[i] = EVAL.evaluate(d, initial).toArray();
+            positionObjectives[i] = personalBestObjectives[i].clone();
             addToArchive(archive, initial, personalBestObjectives[i], archiveCapacity);
         }
 
@@ -62,6 +64,7 @@ public final class MetaheuristicPlacementAlgorithms {
                 PlacementSolution candidate = repairOrRandom(d, new PlacementSolution(next), random);
                 positions[i] = candidate.toArray();
                 double[] objectives = EVAL.evaluate(d, candidate).toArray();
+                positionObjectives[i] = objectives.clone();
                 addToArchive(archive, candidate, objectives, archiveCapacity);
 
                 int relation = dominance(objectives, personalBestObjectives[i]);
@@ -77,10 +80,8 @@ public final class MetaheuristicPlacementAlgorithms {
                 .map(entry -> new SolutionResult(entry.solution(), new ObjectiveValues(
                         entry.objectives()[0], entry.objectives()[1], entry.objectives()[2])))
                 .toList();
-        List<double[]> finalObjectives = new ArrayList<>();
-        for (int[] position : positions) finalObjectives.add(EVAL.evaluate(d, new PlacementSolution(position)).toArray());
         return new MetaheuristicPlacementResult(front, populationSize,
-                uniquePlacementCount(positions), uniqueObjectiveVectorCount(finalObjectives));
+                uniquePlacementCount(positions), uniqueObjectiveVectorCount(positionObjectives));
     }
 
     record ArchiveEntry(PlacementSolution solution, double[] objectives) {}
