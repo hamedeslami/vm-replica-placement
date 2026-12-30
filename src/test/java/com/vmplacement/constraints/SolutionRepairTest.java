@@ -198,5 +198,8 @@ class SolutionRepairTest {
         assertEquals(1, statistics.profileBuilds());
         assertTrue(statistics.invalidVmsFlagged() > 0);
         assertTrue(statistics.pmCandidatesExamined() > 0);
+        assertTrue(statistics.pmCandidatesExamined()
+                        < statistics.invalidVmsFlagged() * dataset.numberOfPms(),
+                "Repair should scan cached hard-eligible PM lists, not every PM for every invalid VM");
     }
 }
