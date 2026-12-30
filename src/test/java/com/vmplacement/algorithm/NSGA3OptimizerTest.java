@@ -55,6 +55,13 @@ class NSGA3OptimizerTest {
     }
 
     @Test
+    void usesTwoDimensionalReferenceDirectionsForStrictHardwareExperiment() {
+        List<double[]> directions = NSGA3Math.generateReferenceDirections(2, 6);
+        assertEquals(7, directions.size());
+        assertTrue(directions.stream().allMatch(direction -> direction.length == 2));
+    }
+
+    @Test
     void returnsNonEmptyFeasibleParetoFront() {
         Dataset dataset = dataset();
         NSGA3Config config = new NSGA3Config(12, 8, 3, 0.9, 0.25, 20, 100, 1234L);
@@ -89,8 +96,9 @@ class NSGA3OptimizerTest {
             for (int j = 0; j < result.paretoFront().size(); j++) {
                 if (i == j) continue;
                 assertFalse(NSGA3Math.dominates(
-                        result.paretoFront().get(i).objectives().toArray(),
-                        result.paretoFront().get(j).objectives().toArray()));
+                        java.util.Arrays.copyOf(result.paretoFront().get(i).objectives().toArray(), 2),
+                        java.util.Arrays.copyOf(result.paretoFront().get(j).objectives().toArray(), 2)),
+                        "Returned front must be non-dominated in the two optimized objectives");
             }
         }
     }
