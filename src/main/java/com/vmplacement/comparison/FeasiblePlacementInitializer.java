@@ -171,6 +171,58 @@ public final class FeasiblePlacementInitializer {
         return child;
     }
 
+    /**
+     * Constructs an ant by recombining complete primary/replica groups from the
+     * current colony. Donor selection is pheromone-guided; a group is adopted
+     * atomically only if all capacity and strict hardware constraints remain valid.
+     */
+    static PlacementSolution createAntOffspring(Dataset dataset,
+                                                 PlacementSolution base,
+                                                 List<PlacementSolution> colony,
+                                                 double[][] pheromone,
+                                                 int[] selectedDonors,
+                                                 Random random) {
+        if (base.size() != dataset.numberOfVms() || colony == null || colony.isEmpty()
+                || pheromone.length != dataset.replicaMappings().size()
+                || selectedDonors.length != dataset.replicaMappings().size()) {
+            throw new IllegalArgumentException("Invalid ant-construction inputs");
+        }
+        for (double[] row : pheromone) {
+            if (row.length != colony.size()) {
+                throw new IllegalArgumentException("Pheromone columns must match colony size");
+            }
+        }
+
+        PlacementSolution ant = base.copy();
+        PlacementState state = new PlacementState(dataset, ant);
+        List<VmReplicaMapping> mappings = dataset.replicaMappings();
+        for (int group = 0; group < mappings.size(); group++) {
+            int donorIndex = rouletteWheel(pheromone[group], random);
+            selectedDonors[group] = donorIndex;
+            if (donorIndex != -1) {
+                tryAdoptGroup(dataset, ant, mappings.get(group), colony.get(donorIndex), state);
+            }
+        }
+        return ant;
+    }
+
+    private static int rouletteWheel(double[] weights, Random random) {
+        double total = 0.0;
+        for (double weight : weights) {
+            if (!Double.isFinite(weight) || weight < 0.0) {
+                throw new IllegalArgumentException("Pheromone values must be finite and non-negative");
+            }
+            total += weight;
+        }
+        if (total <= 0.0) return random.nextInt(weights.length);
+        double draw = random.nextDouble() * total;
+        for (int i = 0; i < weights.length; i++) {
+            draw -= weights[i];
+            if (draw <= 0.0) return i;
+        }
+        return weights.length - 1;
+    }
+
     private static boolean tryAdoptGroup(Dataset dataset, PlacementSolution target,
                                          VmReplicaMapping mapping, PlacementSolution donor,
                                          PlacementState state) {
