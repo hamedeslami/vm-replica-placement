@@ -283,10 +283,9 @@ public final class ComparisonExperimentMain {
         }
     }
 
-    private static String selectionPolicy(String algorithm) {
+    static String selectionPolicy(String algorithm) {
         return switch (algorithm) {
-            case "PSO", "MOEA_D" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM_2_OBJECTIVES";
-            case "NSGA_III" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM";
+            case "PSO", "MOEA_D", "NSGA_III" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM_2_OBJECTIVES";
             default -> "NOT_APPLICABLE_SINGLE_BASELINE";
         };
     }
