@@ -1,4 +1,4 @@
-name: ACO integration validation
+name: ACO paper-scale 100-generation validation
 
 on:
   push:
@@ -26,17 +26,17 @@ jobs:
       - name: Run test suite
         run: mvn --batch-mode clean test
 
-      - name: Run small integrated comparison pilot
+      - name: Run paper-scale 100-generation comparison pilot
         env:
           MAVEN_OPTS: -Xms512m -Xmx2g
         run: >
           mvn --batch-mode compile exec:java
           "-Dexec.mainClass=com.vmplacement.comparison.ComparisonExperimentMain"
-          "-Dexec.args=20 8 2026 100 150 100 results/aco-integration-pilot.csv"
+          "-Dexec.args=100 25 2026 7500 4000 100 results/aco-paper-scale-100gen.csv"
 
       - name: Upload pilot CSV
         uses: actions/upload-artifact@v4
         with:
-          name: aco-integration-pilot
-          path: results/aco-integration-pilot.csv
+          name: aco-paper-scale-100gen
+          path: results/aco-paper-scale-100gen.csv
           if-no-files-found: error
