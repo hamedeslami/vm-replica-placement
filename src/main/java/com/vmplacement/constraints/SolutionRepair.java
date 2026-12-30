@@ -159,46 +159,46 @@ public final class SolutionRepair {
 
     private int selectPm(Dataset dataset, PlacementSolution solution, int vmId,
                          long[] ramUsed, long[] cpuUsed, RepairContext context) {
-        // selectPm inspects every PM exactly once; record the search work for the experiment.
+        // Repair is feasibility-only: enumerate every PM satisfying hard constraints.
+        // Do not rank or discard candidates using distance, active-PM impact, or
+        // hardware-capability preference. NSGA-III evaluates the complete repaired
+        // chromosome against all objective functions afterwards.
         pmCandidatesExamined.add(dataset.numberOfPms());
         VirtualMachine vm = dataset.vm(vmId);
         OptionalInt primaryId = dataset.primaryOfReplica(vmId);
         int primaryHost = primaryId.isPresent() ? solution.getHost(primaryId.getAsInt()) : -1;
-        int bestPm = -1;
-        double bestScore = Double.POSITIVE_INFINITY;
-        int bestReplicaOptions = -1;
-        double bestCapabilityScore = Double.POSITIVE_INFINITY;
+
+        List<Integer> feasibleCandidates = new ArrayList<>();
         for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
             PhysicalMachine pm = dataset.pm(pmId);
             if (ramUsed[pmId] + vm.ramRequiredMiB() > pm.ramCapacityMiB()
                     || cpuUsed[pmId] + vm.cpuRequiredCores() > pm.cpuCapacityCores()) {
                 continue;
             }
-            if (primaryHost == pmId) continue;
-            if (primaryHost >= 0 && !ConstraintValidator.hardwareStrictlyStronger(pm, dataset.pm(primaryHost))) continue;
             if (primaryHost >= 0) {
-                double score = dataset.distance(pmId, primaryHost);
-                if (score < bestScore || (Double.compare(score, bestScore) == 0 && pmId < bestPm)) {
-                    bestScore = score;
-                    bestPm = pmId;
-                }
-            } else {
-                int replicaOptions = context.countReplicaHostOptions(dataset, vmId, pmId);
-                if (!dataset.replicasOf(vmId).isEmpty() && replicaOptions == 0) continue;
-                double capabilityScore = context.capabilityScore(pmId);
-                if (replicaOptions > bestReplicaOptions
-                        || (replicaOptions == bestReplicaOptions && capabilityScore < bestCapabilityScore)
-                        || (replicaOptions == bestReplicaOptions
-                        && Double.compare(capabilityScore, bestCapabilityScore) == 0
-                        && (bestPm < 0 || pmId < bestPm))) {
-                    bestReplicaOptions = replicaOptions;
-                    bestCapabilityScore = capabilityScore;
-                    bestPm = pmId;
-                }
+                // Replica-specific hard constraints.
+                if (primaryHost == pmId) continue;
+                if (!ConstraintValidator.hardwareStrictlyStronger(pm, dataset.pm(primaryHost))) continue;
+            } else if (!dataset.replicasOf(vmId).isEmpty()
+                    && context.countReplicaHostOptions(dataset, vmId, pmId) == 0) {
+                // A primary host is infeasible only when none of its replicas can
+                // have any hardware/resource-compatible host under the hard rules.
+                continue;
             }
+            feasibleCandidates.add(pmId);
         }
-        return bestPm;
+
+        if (feasibleCandidates.isEmpty()) return -1;
+
+        // Deterministic pseudo-random choice over the FULL hard-feasible candidate
+        // set. The chromosome and VM id make repeated repairs reproducible while
+        // avoiding an implicit preference for any one optimization objective.
+        long seed = 0x9E3779B97F4A7C15L
+                ^ (((long) Arrays.hashCode(solution.toArray())) << 32)
+                ^ (long) vmId;
+        return feasibleCandidates.get(new SplittableRandom(seed).nextInt(feasibleCandidates.size()));
     }
+
     /**
      * Reuses immutable hardware/resource profiles across all repair calls for one dataset.
      * The old implementation rescanned all PMs inside the PM-candidate loop. Here those
@@ -215,33 +215,18 @@ public final class SolutionRepair {
 
     private static final class RepairContext {
         private final Map<HardwareKey, Map<ResourceKey, Integer>> replicaHostOptions = new HashMap<>();
-        private final double[] capabilityScores;
 
         private RepairContext(Dataset dataset) {
-            double maxRam = 0;
-            double maxCores = 0;
-            double maxClock = 0;
             Set<HardwareKey> hardwareProfiles = new HashSet<>();
             Set<ResourceKey> resourceProfiles = new HashSet<>();
 
             for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
                 PhysicalMachine pm = dataset.pm(pmId);
                 hardwareProfiles.add(HardwareKey.of(pm));
-                maxRam = Math.max(maxRam, pm.ramCapacityMiB());
-                maxCores = Math.max(maxCores, pm.cpuCapacityCores());
-                maxClock = Math.max(maxClock, pm.clockRateGHz());
             }
             for (int vmId = 0; vmId < dataset.numberOfVms(); vmId++) {
                 VirtualMachine vm = dataset.vm(vmId);
                 resourceProfiles.add(ResourceKey.of(vm));
-            }
-
-            capabilityScores = new double[dataset.numberOfPms()];
-            for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
-                PhysicalMachine pm = dataset.pm(pmId);
-                capabilityScores[pmId] = pm.ramCapacityMiB() / maxRam
-                        + pm.cpuCapacityCores() / maxCores
-                        + pm.clockRateGHz() / maxClock;
             }
 
             for (HardwareKey primaryProfile : hardwareProfiles) {
@@ -276,10 +261,6 @@ public final class SolutionRepair {
                 minimumOptions = Math.min(minimumOptions, options);
             }
             return minimumOptions == Integer.MAX_VALUE ? 0 : minimumOptions;
-        }
-
-        private double capabilityScore(int pmId) {
-            return capabilityScores[pmId];
         }
 
         private static boolean isStrictlyStronger(PhysicalMachine candidate, HardwareKey required) {
