@@ -41,7 +41,7 @@ public final class NSGA3Optimizer {
         this.dataset = Objects.requireNonNull(dataset);
         this.config = Objects.requireNonNull(config);
         this.random = new Random(config.seed());
-        this.referenceDirections = NSGA3Math.generateReferenceDirections(3, config.referenceDivisions());
+        this.referenceDirections = NSGA3Math.generateReferenceDirections(2, config.referenceDivisions());
     }
 
     public OptimizationResult optimize() {
@@ -86,9 +86,9 @@ public final class NSGA3Optimizer {
         }
 
         List<Individual> firstFront = nonDominatedSort(population).get(0);
+        // NSGA-III optimizes two varying objectives; degradation remains an exported diagnostic.
         List<SolutionResult> rawFront = firstFront.stream()
-                .map(i -> new SolutionResult(i.solution, new ObjectiveValues(
-                        i.objectives[0], i.objectives[1], i.objectives[2])))
+                .map(i -> new SolutionResult(i.solution, evaluator.evaluate(dataset, i.solution)))
                 .toList();
         // Report one representative per distinct objective vector. Equal objective
         // vectors do not add objective-space Pareto diversity, even if chromosomes differ.
@@ -111,7 +111,8 @@ public final class NSGA3Optimizer {
     }
 
     private static boolean objectivesEquivalent(double[] a, double[] b) {
-        for (int i = 0; i < 3; i++) {
+        if (a.length != b.length) return false;
+        for (int i = 0; i < a.length; i++) {
             if (Math.abs(a[i] - b[i]) > 1e-9) return false;
         }
         return true;
@@ -162,7 +163,10 @@ public final class NSGA3Optimizer {
 
     private Individual createIndividual(PlacementSolution solution) {
         // Seeds are validated by the initializer; repaired offspring are validated by SolutionRepair.
-        return new Individual(solution.copy(), evaluator.evaluate(dataset, solution).toArray());
+        ObjectiveValues values = evaluator.evaluate(dataset, solution);
+        return new Individual(solution.copy(), new double[]{
+                values.activePhysicalMachines(), values.totalReplicaDistance()
+        });
     }
 
     private Individual tournament(List<Individual> population) {
@@ -324,74 +328,85 @@ public final class NSGA3Optimizer {
     }
 
     private static final class Normalizer {
-        private final double[] ideal = new double[3];
-        private final double[] intercepts = new double[3];
+        private final double[] ideal;
+        private final double[] intercepts;
 
         private Normalizer(List<Individual> individuals) {
+            int objectives = individuals.get(0).objectives.length;
+            ideal = new double[objectives];
+            intercepts = new double[objectives];
             Arrays.fill(ideal, Double.POSITIVE_INFINITY);
-            double[] nadir = new double[3];
+            double[] nadir = new double[objectives];
             Arrays.fill(nadir, Double.NEGATIVE_INFINITY);
             for (Individual individual : individuals) {
-                for (int j = 0; j < 3; j++) {
+                for (int j = 0; j < objectives; j++) {
                     ideal[j] = Math.min(ideal[j], individual.objectives[j]);
                     nadir[j] = Math.max(nadir[j], individual.objectives[j]);
                 }
             }
-            // NSGA-III extreme-point / hyperplane normalization, with robust range fallback.
-            double[][] extremes = new double[3][3];
-            for (int axis = 0; axis < 3; axis++) {
+            double[][] extremes = new double[objectives][objectives];
+            for (int axis = 0; axis < objectives; axis++) {
                 double bestAsf = Double.POSITIVE_INFINITY;
                 double[] best = null;
                 for (Individual individual : individuals) {
                     double asf = 0;
-                    for (int j = 0; j < 3; j++) {
+                    for (int j = 0; j < objectives; j++) {
                         double weight = j == axis ? 1.0 : 1e-6;
                         asf = Math.max(asf, (individual.objectives[j] - ideal[j]) / weight);
                     }
                     if (asf < bestAsf) { bestAsf = asf; best = individual.objectives; }
                 }
-                if (best != null) for (int j = 0; j < 3; j++) extremes[axis][j] = best[j] - ideal[j];
-            }
-            double[] plane = solve3x3(extremes, new double[]{1, 1, 1});
-            boolean valid = plane != null;
-            if (valid) {
-                for (int j = 0; j < 3; j++) {
-                    intercepts[j] = 1.0 / plane[j];
-                    if (!Double.isFinite(intercepts[j]) || intercepts[j] <= 1e-12) valid = false;
+                if (best != null) for (int j = 0; j < objectives; j++) {
+                    extremes[axis][j] = best[j] - ideal[j];
                 }
             }
-            if (!valid) {
-                for (int j = 0; j < 3; j++) intercepts[j] = Math.max(1e-12, nadir[j] - ideal[j]);
+            double[] plane = solveLinearSystem(extremes, ones(objectives));
+            boolean valid = plane != null;
+            if (valid) for (int j = 0; j < objectives; j++) {
+                intercepts[j] = 1.0 / plane[j];
+                if (!Double.isFinite(intercepts[j]) || intercepts[j] <= 1e-12) valid = false;
+            }
+            if (!valid) for (int j = 0; j < objectives; j++) {
+                intercepts[j] = Math.max(1e-12, nadir[j] - ideal[j]);
             }
         }
 
         private double[] normalize(double[] values) {
-            double[] normalized = new double[3];
-            for (int j = 0; j < 3; j++) normalized[j] = (values[j] - ideal[j]) / intercepts[j];
+            double[] normalized = new double[ideal.length];
+            for (int j = 0; j < ideal.length; j++) normalized[j] = (values[j] - ideal[j]) / intercepts[j];
             return normalized;
         }
 
-        private static double[] solve3x3(double[][] a, double[] b) {
-            double[][] m = new double[3][4];
-            for (int i = 0; i < 3; i++) {
-                System.arraycopy(a[i], 0, m[i], 0, 3);
-                m[i][3] = b[i];
+        private static double[] ones(int size) {
+            double[] values = new double[size];
+            Arrays.fill(values, 1.0);
+            return values;
+        }
+
+        private static double[] solveLinearSystem(double[][] coefficients, double[] rhs) {
+            int size = rhs.length;
+            double[][] matrix = new double[size][size + 1];
+            for (int row = 0; row < size; row++) {
+                System.arraycopy(coefficients[row], 0, matrix[row], 0, size);
+                matrix[row][size] = rhs[row];
             }
-            for (int col = 0; col < 3; col++) {
-                int pivot = col;
-                for (int row = col + 1; row < 3; row++)
-                    if (Math.abs(m[row][col]) > Math.abs(m[pivot][col])) pivot = row;
-                if (Math.abs(m[pivot][col]) < 1e-12) return null;
-                double[] temp = m[col]; m[col] = m[pivot]; m[pivot] = temp;
-                double divisor = m[col][col];
-                for (int j = col; j < 4; j++) m[col][j] /= divisor;
-                for (int row = 0; row < 3; row++) {
-                    if (row == col) continue;
-                    double factor = m[row][col];
-                    for (int j = col; j < 4; j++) m[row][j] -= factor * m[col][j];
+            for (int column = 0; column < size; column++) {
+                int pivot = column;
+                for (int row = column + 1; row < size; row++)
+                    if (Math.abs(matrix[row][column]) > Math.abs(matrix[pivot][column])) pivot = row;
+                if (Math.abs(matrix[pivot][column]) < 1e-12) return null;
+                double[] swap = matrix[column]; matrix[column] = matrix[pivot]; matrix[pivot] = swap;
+                double divisor = matrix[column][column];
+                for (int j = column; j <= size; j++) matrix[column][j] /= divisor;
+                for (int row = 0; row < size; row++) {
+                    if (row == column) continue;
+                    double factor = matrix[row][column];
+                    for (int j = column; j <= size; j++) matrix[row][j] -= factor * matrix[column][j];
                 }
             }
-            return new double[]{m[0][3], m[1][3], m[2][3]};
+            double[] solution = new double[size];
+            for (int i = 0; i < size; i++) solution[i] = matrix[i][size];
+            return solution;
         }
     }
 
