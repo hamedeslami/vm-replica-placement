@@ -100,6 +100,50 @@ class SolutionRepairTest {
     }
 
     @Test
+    void doesNotPreferClosestReplicaHostDuringRepair() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(1, 16_000, 16, 3.5, 2),
+                new PhysicalMachine(2, 16_000, 16, 3.5, 2),
+                new PhysicalMachine(3, 2_000, 2, 2.0, 3),
+                new PhysicalMachine(4, 2_000, 2, 2.0, 3),
+                new PhysicalMachine(5, 2_000, 2, 2.0, 3),
+                new PhysicalMachine(6, 2_000, 2, 2.0, 3)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 4_000, 4, 1),
+                new VirtualMachine(1, 1_000, 1, 1),
+                new VirtualMachine(2, 2_000, 2, 1)
+        );
+        double[][] distances = new double[7][7];
+        for (int i = 0; i < 7; i++) {
+            for (int j = 0; j < 7; j++) distances[i][j] = i == j ? 0 : 10;
+        }
+        distances[0][1] = distances[1][0] = 1;
+        distances[0][2] = distances[2][0] = 100;
+        Dataset dataset = new Dataset(pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2))), distances);
+        ConstraintValidator validator = new ConstraintValidator();
+        SolutionRepair repair = new SolutionRepair(validator);
+
+        boolean selectedFartherEligibleHost = false;
+        for (int unrelatedHost = 3; unrelatedHost <= 6; unrelatedHost++) {
+            PlacementSolution invalid = new PlacementSolution(new int[]{0, unrelatedHost, 0});
+            PlacementSolution repaired = repair.repair(dataset, invalid);
+
+            assertTrue(validator.isFeasible(dataset, repaired));
+            assertEquals(0, repaired.getHost(0),
+                    "Only PM 0 has both enough resources and a feasible stronger replica host");
+            assertTrue(repaired.getHost(2) == 1 || repaired.getHost(2) == 2,
+                    "Both PM 1 and PM 2 satisfy all hard replica constraints");
+            if (repaired.getHost(2) == 2) selectedFartherEligibleHost = true;
+        }
+
+        assertTrue(selectedFartherEligibleHost,
+                "Repair must not always discard the farther PM solely because of the distance objective");
+    }
+
+    @Test
     void leavesAlreadyFeasibleSolutionUnchanged() {
         List<PhysicalMachine> pms = List.of(
                 new PhysicalMachine(0, 8_000, 8, 2.5, 1),
