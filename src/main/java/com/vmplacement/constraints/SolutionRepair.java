@@ -75,18 +75,7 @@ public final class SolutionRepair {
             }
         }
 
-        List<Integer> ordered = new ArrayList<>(invalidVmIds);
-        // Reinsert resource-heavy VMs first to reduce greedy dead-ends on heterogeneous PMs.
-        // The paper does not specify the order of invalid VMs; ties are resolved by VM id.
-        ordered.sort(Comparator
-                // A primary must be reinserted before its replicas so their
-                // strict hardware-superiority requirement can be evaluated.
-                .comparing((Integer id) -> dataset.primaryOfReplica(id).isPresent())
-                .thenComparing(Comparator.comparingInt(
-                        (Integer id) -> dataset.vm(id).cpuRequiredCores()).reversed())
-                .thenComparing(Comparator.comparingLong(
-                        (Integer id) -> dataset.vm(id).ramRequiredMiB()).reversed())
-                .thenComparingInt(Integer::intValue));
+        List<Integer> ordered = orderInvalidVmIds(dataset, invalidVmIds);
         for (int vmId : ordered) {
             int selectedPm = selectPm(dataset, repaired, vmId, ramUsed, cpuUsed, context);
             if (selectedPm < 0) {
@@ -102,6 +91,59 @@ public final class SolutionRepair {
             throw new IllegalStateException("Repair finished but solution is still infeasible.");
         }
         return repaired;
+    }
+
+    private List<Integer> orderInvalidVmIds(Dataset dataset, Set<Integer> invalidVmIds) {
+        Comparator<Integer> resourceOrder = Comparator
+                .comparingInt((Integer id) -> dataset.vm(id).cpuRequiredCores()).reversed()
+                .thenComparing(Comparator.comparingLong(
+                        (Integer id) -> dataset.vm(id).ramRequiredMiB()).reversed())
+                .thenComparingInt(Integer::intValue);
+
+        List<VmReplicaMapping> groups = new ArrayList<>(dataset.replicaMappings());
+        groups.sort(Comparator
+                .comparingInt((VmReplicaMapping mapping) -> groupMaxCpu(dataset, mapping)).reversed()
+                .thenComparing(Comparator.comparingLong(
+                        (VmReplicaMapping mapping) -> groupMaxRam(dataset, mapping)).reversed())
+                .thenComparingInt(VmReplicaMapping::primaryVmId));
+
+        List<Integer> ordered = new ArrayList<>(invalidVmIds.size());
+        Set<Integer> added = new HashSet<>();
+        for (VmReplicaMapping mapping : groups) {
+            int primaryId = mapping.primaryVmId();
+            boolean affected = invalidVmIds.contains(primaryId)
+                    || mapping.replicaVmIds().stream().anyMatch(invalidVmIds::contains);
+            if (!affected) continue;
+
+            if (invalidVmIds.contains(primaryId) && added.add(primaryId)) ordered.add(primaryId);
+            mapping.replicaVmIds().stream()
+                    .filter(invalidVmIds::contains)
+                    .sorted(resourceOrder)
+                    .filter(added::add)
+                    .forEach(ordered::add);
+        }
+
+        invalidVmIds.stream()
+                .filter(id -> !added.contains(id))
+                .sorted(resourceOrder)
+                .forEach(ordered::add);
+        return ordered;
+    }
+
+    private static int groupMaxCpu(Dataset dataset, VmReplicaMapping mapping) {
+        int maximum = dataset.vm(mapping.primaryVmId()).cpuRequiredCores();
+        for (int replicaId : mapping.replicaVmIds()) {
+            maximum = Math.max(maximum, dataset.vm(replicaId).cpuRequiredCores());
+        }
+        return maximum;
+    }
+
+    private static long groupMaxRam(Dataset dataset, VmReplicaMapping mapping) {
+        long maximum = dataset.vm(mapping.primaryVmId()).ramRequiredMiB();
+        for (int replicaId : mapping.replicaVmIds()) {
+            maximum = Math.max(maximum, dataset.vm(replicaId).ramRequiredMiB());
+        }
+        return maximum;
     }
 
     private Set<Integer> findInvalidVmIds(Dataset dataset, PlacementSolution solution) {
@@ -135,10 +177,13 @@ public final class SolutionRepair {
         for (VmReplicaMapping mapping : dataset.replicaMappings()) {
             int primaryId = mapping.primaryVmId();
             int primaryPm = solution.getHost(primaryId);
-            boolean groupInvalid = primaryPm < 0 || primaryPm >= n;
+            // If the primary itself is invalid (including capacity overload), its
+            // existing replicas must be reinserted too: moving only the primary
+            // could leave a replica on hardware that is no longer strictly stronger.
+            boolean groupInvalid = invalid[primaryId] || primaryPm < 0 || primaryPm >= n;
             for (int replicaId : mapping.replicaVmIds()) {
                 int replicaPm = solution.getHost(replicaId);
-                if (replicaPm < 0 || replicaPm >= n || replicaPm == primaryPm
+                if (invalid[replicaId] || replicaPm < 0 || replicaPm >= n || replicaPm == primaryPm
                         || (primaryPm >= 0 && primaryPm < n
                         && !ConstraintValidator.hardwareStrictlyStronger(dataset.pm(replicaPm), dataset.pm(primaryPm)))) {
                     groupInvalid = true;
