@@ -147,9 +147,20 @@ public final class ComparisonExperimentMain {
             index++;
         }
 
+        System.out.println("\nStarting ACO...");
+        long acoStart = System.nanoTime();
+        MetaheuristicPlacementResult acoResult =
+                new AntColonyPlacementAlgorithm().optimize(dataset, generations, population, seed);
+        double acoElapsed = millis(acoStart);
+        System.out.printf(Locale.ROOT, "ACO completed | runtime=%.2f ms | front=%d%n",
+                acoElapsed, acoResult.paretoFront().size());
+        addParetoRows(rows, "ACO", acoResult.paretoFront(), acoResult.finalPopulationSize(),
+                acoResult.uniqueFinalPlacements(), acoResult.uniqueFinalObjectiveVectors(), acoElapsed,
+                evolutionaryEvaluations, generations, population, seed, maxDistance, dataset, validator);
+
         writeCsv(csv, rows);
         System.out.println("\nComparison summary (runtime is total algorithm runtime):");
-        for (String algorithm : List.of("FIRST_FIT", "NEXT_FIT", "BEST_FIT", "PSO", "MOEA_D", "NSGA_III")) {
+        for (String algorithm : List.of("FIRST_FIT", "NEXT_FIT", "BEST_FIT", "PSO", "MOEA_D", "NSGA_III", "ACO")) {
             List<Row> group = rows.stream().filter(r -> r.algorithm().equals(algorithm)).toList();
             if (group.isEmpty()) continue;
             long feasible = group.stream().filter(Row::feasible).count();
@@ -178,7 +189,11 @@ public final class ComparisonExperimentMain {
                 "NSGA-III diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, paretoSize=%d%n",
                 nsgaResult.finalPopulationSize(), nsgaResult.uniqueFinalPlacements(),
                 nsgaResult.uniqueFinalObjectiveVectors(), nsgaResult.paretoFront().size());
-        System.out.println("Selection policy: PSO, MOEA/D and NSGA-III use MIN_MAX_NORMALIZED_SUM over the two varying objectives (active PMs and replica distance); degradation is a feasibility diagnostic.");
+        System.out.printf(Locale.ROOT,
+                "ACO diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, paretoSize=%d%n",
+                acoResult.finalPopulationSize(), acoResult.uniqueFinalPlacements(),
+                acoResult.uniqueFinalObjectiveVectors(), acoResult.paretoFront().size());
+        System.out.println("Selection policy: PSO, MOEA/D, NSGA-III and ACO use MIN_MAX_NORMALIZED_SUM over the two varying objectives (active PMs and replica distance); degradation is a feasibility diagnostic.");
         System.out.println("CSV: " + csv.toAbsolutePath());
         System.out.println("NOTE: Greedy methods are one-pass baselines, not equal-budget evolutionary runs.");
         System.out.println("NOTE: PSO/MOEA-D are discrete adaptations; they are not exact reproductions of the authors' implementations.");
@@ -285,7 +300,7 @@ public final class ComparisonExperimentMain {
 
     static String selectionPolicy(String algorithm) {
         return switch (algorithm) {
-            case "PSO", "MOEA_D", "NSGA_III" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM_2_OBJECTIVES";
+            case "PSO", "MOEA_D", "NSGA_III", "ACO" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM_2_OBJECTIVES";
             default -> "NOT_APPLICABLE_SINGLE_BASELINE";
         };
     }
