@@ -168,21 +168,25 @@ public final class SolutionRepair {
         OptionalInt primaryId = dataset.primaryOfReplica(vmId);
         int primaryHost = primaryId.isPresent() ? solution.getHost(primaryId.getAsInt()) : -1;
 
-        List<Integer> feasibleCandidates = new ArrayList<>();
-        for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
+        // Dataset-only eligibility is cached as PM-id lists. Dynamic free capacity
+        // is still checked against the current partial placement below.
+        int[] staticCandidates = primaryHost >= 0
+                ? context.replicaHostCandidates(
+                        HardwareKey.of(dataset.pm(primaryHost)), ResourceKey.of(vm))
+                : context.hostablePmCandidates(ResourceKey.of(vm));
+
+        List<Integer> feasibleCandidates = new ArrayList<>(staticCandidates.length);
+        pmCandidatesExamined.add(staticCandidates.length);
+        for (int pmId : staticCandidates) {
             PhysicalMachine pm = dataset.pm(pmId);
             if (ramUsed[pmId] + vm.ramRequiredMiB() > pm.ramCapacityMiB()
                     || cpuUsed[pmId] + vm.cpuRequiredCores() > pm.cpuCapacityCores()) {
                 continue;
             }
-            if (primaryHost >= 0) {
-                // Replica-specific hard constraints.
-                if (primaryHost == pmId) continue;
-                if (!ConstraintValidator.hardwareStrictlyStronger(pm, dataset.pm(primaryHost))) continue;
-            } else if (!dataset.replicasOf(vmId).isEmpty()
+            if (primaryHost < 0 && !dataset.replicasOf(vmId).isEmpty()
                     && context.countReplicaHostOptions(dataset, vmId, pmId) == 0) {
-                // A primary host is infeasible only when none of its replicas can
-                // have any hardware/resource-compatible host under the hard rules.
+                // A primary host is infeasible only when every replica has no
+                // hardware/resource-compatible host under the hard constraints.
                 continue;
             }
             feasibleCandidates.add(pmId);
@@ -191,8 +195,7 @@ public final class SolutionRepair {
         if (feasibleCandidates.isEmpty()) return -1;
 
         // Deterministic pseudo-random choice over the FULL hard-feasible candidate
-        // set. The chromosome and VM id make repeated repairs reproducible while
-        // avoiding an implicit preference for any one optimization objective.
+        // set. No distance, active-PM, or capability score is used.
         long seed = 0x9E3779B97F4A7C15L
                 ^ (((long) Arrays.hashCode(solution.toArray())) << 32)
                 ^ (long) vmId;
@@ -214,53 +217,73 @@ public final class SolutionRepair {
     }
 
     private static final class RepairContext {
-        private final Map<HardwareKey, Map<ResourceKey, Integer>> replicaHostOptions = new HashMap<>();
+        private final Map<ResourceKey, int[]> hostablePms = new HashMap<>();
+        private final Map<ReplicaCandidateKey, int[]> replicaHostPms = new HashMap<>();
 
         private RepairContext(Dataset dataset) {
             Set<HardwareKey> hardwareProfiles = new HashSet<>();
             Set<ResourceKey> resourceProfiles = new HashSet<>();
 
             for (int pmId = 0; pmId < dataset.numberOfPms(); pmId++) {
-                PhysicalMachine pm = dataset.pm(pmId);
-                hardwareProfiles.add(HardwareKey.of(pm));
+                hardwareProfiles.add(HardwareKey.of(dataset.pm(pmId)));
             }
             for (int vmId = 0; vmId < dataset.numberOfVms(); vmId++) {
-                VirtualMachine vm = dataset.vm(vmId);
-                resourceProfiles.add(ResourceKey.of(vm));
+                resourceProfiles.add(ResourceKey.of(dataset.vm(vmId)));
             }
 
-            for (HardwareKey primaryProfile : hardwareProfiles) {
-                Map<ResourceKey, Integer> countsByResource = new HashMap<>();
-                for (ResourceKey resourceProfile : resourceProfiles) {
-                    int count = 0;
-                    for (int candidatePmId = 0; candidatePmId < dataset.numberOfPms(); candidatePmId++) {
-                        PhysicalMachine candidate = dataset.pm(candidatePmId);
-                        if (isStrictlyStronger(candidate, primaryProfile)
-                                && candidate.ramCapacityMiB() >= resourceProfile.ramMiB()
-                                && candidate.cpuCapacityCores() >= resourceProfile.cpuCores()) {
-                            count++;
-                        }
-                    }
-                    countsByResource.put(resourceProfile, count);
-                }
-                replicaHostOptions.put(primaryProfile, Map.copyOf(countsByResource));
+            // Cache every PM that can statically host each VM resource profile.
+            // No objective value participates in this eligibility filter.
+            for (ResourceKey resource : resourceProfiles) {
+                int[] candidates = java.util.stream.IntStream.range(0, dataset.numberOfPms())
+                        .filter(pmId -> canHost(dataset.pm(pmId), resource))
+                        .toArray();
+                hostablePms.put(resource, candidates);
             }
+
+            // Cache every strictly stronger PM that can host each replica resource
+            // profile for each distinct primary-host hardware profile.
+            for (HardwareKey primaryHardware : hardwareProfiles) {
+                for (ResourceKey replicaResource : resourceProfiles) {
+                    int[] candidates = java.util.stream.IntStream.range(0, dataset.numberOfPms())
+                            .filter(pmId -> {
+                                PhysicalMachine pm = dataset.pm(pmId);
+                                return isStrictlyStronger(pm, primaryHardware)
+                                        && canHost(pm, replicaResource);
+                            })
+                            .toArray();
+                    replicaHostPms.put(
+                            new ReplicaCandidateKey(primaryHardware, replicaResource), candidates);
+                }
+            }
+        }
+
+        private int[] hostablePmCandidates(ResourceKey resource) {
+            return hostablePms.getOrDefault(resource, new int[0]);
+        }
+
+        private int[] replicaHostCandidates(HardwareKey primaryHardware, ResourceKey replicaResource) {
+            return replicaHostPms.getOrDefault(
+                    new ReplicaCandidateKey(primaryHardware, replicaResource), new int[0]);
         }
 
         private int countReplicaHostOptions(Dataset dataset, int primaryVmId, int primaryPmId) {
             List<Integer> replicas = dataset.replicasOf(primaryVmId);
             if (replicas.isEmpty()) return 0;
 
-            Map<ResourceKey, Integer> countsByResource =
-                    replicaHostOptions.get(HardwareKey.of(dataset.pm(primaryPmId)));
+            HardwareKey primaryHardware = HardwareKey.of(dataset.pm(primaryPmId));
             int minimumOptions = Integer.MAX_VALUE;
             for (int replicaId : replicas) {
-                int options = countsByResource.getOrDefault(
-                        ResourceKey.of(dataset.vm(replicaId)), 0);
+                int options = replicaHostCandidates(
+                        primaryHardware, ResourceKey.of(dataset.vm(replicaId))).length;
                 if (options == 0) return 0;
                 minimumOptions = Math.min(minimumOptions, options);
             }
             return minimumOptions == Integer.MAX_VALUE ? 0 : minimumOptions;
+        }
+
+        private static boolean canHost(PhysicalMachine pm, ResourceKey required) {
+            return pm.ramCapacityMiB() >= required.ramMiB()
+                    && pm.cpuCapacityCores() >= required.cpuCores();
         }
 
         private static boolean isStrictlyStronger(PhysicalMachine candidate, HardwareKey required) {
@@ -273,6 +296,8 @@ public final class SolutionRepair {
                     || candidate.clockRateGHz() > requiredClock + 1e-9);
         }
     }
+
+    private record ReplicaCandidateKey(HardwareKey primaryHardware, ResourceKey replicaResource) {}
 
     private record HardwareKey(long ramMiB, int cpuCores, long clockBits) {
         private static HardwareKey of(PhysicalMachine pm) {
