@@ -65,7 +65,7 @@ The three paper objectives are implemented independently under `com.vmplacement.
 2. `ReplicaDistanceObjective`: sum of the distance from each primary VM's host to each of its replica hosts.
 3. `PerformanceDegradationObjective`: count of primary/replica pairs where the replica host has a lower CPU clock rate than the primary host. This is the paper's potential-degradation proxy, not a runtime benchmark.
 
-`ObjectiveEvaluator` returns all three values in that order through `ObjectiveValues.toArray()`. There is deliberately no weighted sum: NSGA-III receives the three objectives separately. Objective evaluation rejects incomplete placements and out-of-range PM IDs; feasibility constraints should still be checked with `ConstraintValidator` before evaluating a candidate for the optimizer.
+`ObjectiveEvaluator` returns all three values in that order through `ObjectiveValues.toArray()`. Under the strict replica hardware-superiority constraint used in this experiment, performance degradation is structurally zero for every feasible placement. Therefore NSGA-III optimizes the two non-constant objectives only: active PM count and total replica distance. The degradation count remains in `ObjectiveValues` and every CSV row as a hard-constraint diagnostic; it is not included in dominance, normalization, reference-direction association, or compromise selection. Objective evaluation rejects incomplete placements and out-of-range PM IDs; feasibility constraints should still be checked with `ConstraintValidator` before evaluating a candidate for the optimizer.
 
 ## NSGA-III implementation
 
@@ -77,10 +77,10 @@ The project now includes a dependency-free integer-coded NSGA-III implementation
 - Polynomial mutation followed by rounding/clamping to a valid PM identifier.
 - Fast non-dominated sorting and reference-direction niching for environmental selection.
 - Independently testable NSGA-III primitives: dominance, non-dominated sorting, Das-Dennis reference directions, perpendicular distance, and niching.
-- Three independent minimization objectives; no weighted sum is used by NSGA-III.
+- Two varying minimization objectives under the strict-hardware experiment (active PM count and total replica distance); performance degradation remains an exported feasibility diagnostic and is excluded from NSGA-III selection because the hard constraint makes it identically zero.
 - Feasibility is restored after variation using `SolutionRepair`; if repair reaches a dead end, the algorithm falls back to a known-feasible seed individual rather than repeatedly repairing fully random chromosomes.
 
-For repeated large-dataset repairs, `SolutionRepair` precomputes the actual PM-id candidate lists for each distinct VM resource profile and each primary-hardware/replica-resource profile once per dataset. It reuses these lists across offspring repairs; dynamic RAM/CPU availability is still evaluated against the current partial placement. Thus it avoids rescanning PMs that cannot satisfy the static hard constraints without dropping any eligible PM. Repair is feasibility-only: it enumerates every PM satisfying the hard constraints and makes a deterministic pseudo-random choice from that complete eligible set. It does not rank or discard eligible PMs using replica distance, active-PM impact, or a hardware-capability preference. The complete repaired chromosome is then evaluated by NSGA-III against the three independent objectives, and environmental selection determines which solutions survive.
+For repeated large-dataset repairs, `SolutionRepair` precomputes the actual PM-id candidate lists for each distinct VM resource profile and each primary-hardware/replica-resource profile once per dataset. It reuses these lists across offspring repairs; dynamic RAM/CPU availability is still evaluated against the current partial placement. Thus it avoids rescanning PMs that cannot satisfy the static hard constraints without dropping any eligible PM. Repair is feasibility-only: it enumerates every PM satisfying the hard constraints and makes a deterministic pseudo-random choice from that complete eligible set. It does not rank or discard eligible PMs using replica distance, active-PM impact, or a hardware-capability preference. The complete repaired chromosome is evaluated against all three reported metrics. NSGA-III dominance, normalization, and reference-point niching use only active PM count and replica distance; performance degradation remains a diagnostic field.
 
 The comparison runner prints NSGA-III progress at approximately ten evenly spaced checkpoints. Its CSV appends repair diagnostics: number of repair calls, failed repairs, fallbacks to the fixed feasible seed, VMs flagged for reinsertion, hard-eligible PM candidates examined (rather than the full PM count for every VM), and profile-cache builds. These metrics make it possible to distinguish useful offspring repair from repeated fallback to the same seed.
 
@@ -283,9 +283,11 @@ This strict rule is an explicit modeling extension and must not be reported as
 an exact reproduction of paper Scenario 1. It also makes the third objective,
 which counts replicas with a lower host CPU clock, identically zero for every
 feasible placement because the hard constraint already forbids a lower clock.
-Keep the objective in exported results for traceability, but interpret the
-effective optimization problem as having two varying objectives unless the
-hardware rule is changed.
+Keep degradation in exported results for traceability. The current NSGA-III
+implementation optimizes only the two varying objectives (active PM count and
+total replica distance); degradation is excluded from dominance, normalization,
+reference directions, and compromise selection. If the hardware rule changes,
+revisit objective dimensionality before running comparisons.
 
 The First-Fit, Next-Fit, and Best-Fit implementations use deterministic,
 constrained-first group ordering and atomic placement of each primary with its
