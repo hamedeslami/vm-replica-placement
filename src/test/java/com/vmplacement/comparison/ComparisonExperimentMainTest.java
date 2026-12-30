@@ -11,6 +11,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ComparisonExperimentMainTest {
     @Test
+    void allEvolutionaryAlgorithmsReportTheTwoObjectiveSelectionPolicy() {
+        String expected = "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM_2_OBJECTIVES";
+
+        assertEquals(expected, ComparisonExperimentMain.selectionPolicy("PSO"));
+        assertEquals(expected, ComparisonExperimentMain.selectionPolicy("MOEA_D"));
+        assertEquals(expected, ComparisonExperimentMain.selectionPolicy("NSGA_III"));
+        assertEquals("NOT_APPLICABLE_SINGLE_BASELINE",
+                ComparisonExperimentMain.selectionPolicy("FIRST_FIT"));
+    }
+
+    @Test
     void balancedSelectionChoosesNormalizedCompromise() {
         List<ObjectiveValues> front = List.of(
                 new ObjectiveValues(10, 300, 0),
