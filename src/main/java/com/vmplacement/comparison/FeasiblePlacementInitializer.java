@@ -203,6 +203,16 @@ public final class FeasiblePlacementInitializer {
                 tryAdoptGroup(dataset, ant, mappings.get(group), colony.get(donorIndex), state);
             }
         }
+
+        // A small local-search component prevents the colony from collapsing
+        // into copies of the same donor combination while preserving feasibility.
+        int mutationCount = Math.min(3, Math.max(1, mappings.size() / 250));
+        boolean[] eligiblePrimaryTypes = findEligiblePrimaryTypes(dataset);
+        int[] mutationOrder = shuffledPmIds(mappings.size(), random);
+        for (int i = 0; i < mutationCount && i < mutationOrder.length; i++) {
+            tryMoveGroup(dataset, ant, mappings.get(mutationOrder[i]), state,
+                    random, eligiblePrimaryTypes);
+        }
         return ant;
     }
 
