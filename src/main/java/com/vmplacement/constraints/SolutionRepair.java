@@ -247,9 +247,8 @@ public final class SolutionRepair {
     }
 
     /**
-     * Reuses immutable hardware/resource profiles across all repair calls for one dataset.
-     * The old implementation rescanned all PMs inside the PM-candidate loop. Here those
-     * dataset-only counts and normalized capability scores are computed once.
+     * Reuses immutable hard-feasibility PM candidate lists across repair calls for one dataset.
+     * Dynamic capacity is checked against the current partial placement on every repair.
      */
     private synchronized RepairContext contextFor(Dataset dataset) {
         if (cachedDataset != dataset) {
