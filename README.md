@@ -158,7 +158,7 @@ The runner prints progress every 100 generations. It uses population 25, replica
 
 Important reproducibility limits: the paper does not specify the random distance range/distribution, so this runner currently uses `maxDistance=100` as an explicit assumption. PM clock rates in `DatasetGenerator` are also generator-defined values and must be checked against the paper's original data before interpreting objective 3 as an exact reproduction.
 
-For large heterogeneous datasets, repair reinsertion is ordered by descending CPU requirement, then RAM requirement, then VM ID. The paper does not specify the invalid-VM reinsertion order; this deterministic ordering avoids the greedy dead-end observed with ascending VM IDs.
+For large heterogeneous datasets, repair reinsertion processes each affected primary/replica group together: the primary is placed first, followed by its replicas ordered by descending CPU requirement and then RAM requirement. Unrelated VMs are reinserted after affected replica groups. The paper does not specify the invalid-VM reinsertion order; this deterministic group-aware ordering prevents a moved primary from leaving its old replicas on incompatible hardware and reduces greedy dead-ends.
 
 ## CloudSim Plus integration (first runnable scenario)
 
