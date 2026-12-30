@@ -107,7 +107,7 @@ public final class ComparisonExperimentMain {
                 moeadResult.uniqueFinalPlacements(), moeadResult.uniqueFinalObjectiveVectors(), moeadElapsed,
                 moeadEvaluations, generations, moeadPopulation, seed, maxDistance, dataset, validator);
 
-        System.out.println("\nStarting NSGA-III...");
+        System.out.println("\nStarting NSGA-III (2 active objectives: active PMs, replica distance)...");
         NSGA3Config config = new NSGA3Config(population, generations, 6, 0.9,
                 1.0 / dataset.numberOfVms(), 20.0, 100, seed);
         NSGA3Optimizer nsgaOptimizer = new NSGA3Optimizer(dataset, config);
@@ -178,7 +178,7 @@ public final class ComparisonExperimentMain {
                 "NSGA-III diversity: finalPopulation=%d, uniquePlacements=%d, uniqueObjectiveVectors=%d, paretoSize=%d%n",
                 nsgaResult.finalPopulationSize(), nsgaResult.uniqueFinalPlacements(),
                 nsgaResult.uniqueFinalObjectiveVectors(), nsgaResult.paretoFront().size());
-        System.out.println("Selection policy: PSO, MOEA/D and NSGA-III all use MIN_MAX_NORMALIZED_SUM over their reported non-dominated fronts.");
+        System.out.println("Selection policy: PSO, MOEA/D and NSGA-III use MIN_MAX_NORMALIZED_SUM over the two varying objectives (active PMs and replica distance); degradation is a feasibility diagnostic.");
         System.out.println("CSV: " + csv.toAbsolutePath());
         System.out.println("NOTE: Greedy methods are one-pass baselines, not equal-budget evolutionary runs.");
         System.out.println("NOTE: PSO/MOEA-D are discrete adaptations; they are not exact reproductions of the authors' implementations.");
@@ -205,11 +205,14 @@ public final class ComparisonExperimentMain {
 
     static int selectBalancedIndex(List<ObjectiveValues> values) {
         if (values == null || values.isEmpty()) throw new IllegalArgumentException("Objective list must not be empty");
-        double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
-        double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        // Degradation is a hard-constraint diagnostic under strict hardware
+        // superiority, not an optimization objective. Select on the two varying
+        // objectives only; keep the third value in the CSV for validation.
+        double[] min = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] max = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
         for (ObjectiveValues value : values) {
             double[] objectives = value.toArray();
-            for (int k = 0; k < 3; k++) {
+            for (int k = 0; k < 2; k++) {
                 min[k] = Math.min(min[k], objectives[k]);
                 max[k] = Math.max(max[k], objectives[k]);
             }
@@ -219,7 +222,7 @@ public final class ComparisonExperimentMain {
         for (int i = 0; i < values.size(); i++) {
             double[] objectives = values.get(i).toArray();
             double score = 0;
-            for (int k = 0; k < 3; k++) {
+            for (int k = 0; k < 2; k++) {
                 double range = max[k] - min[k];
                 if (range > 1e-12) score += (objectives[k] - min[k]) / range;
             }
@@ -282,7 +285,7 @@ public final class ComparisonExperimentMain {
 
     private static String selectionPolicy(String algorithm) {
         return switch (algorithm) {
-            case "PSO", "MOEA_D" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM";
+            case "PSO", "MOEA_D" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM_2_OBJECTIVES";
             case "NSGA_III" -> "PARETO_FRONT_MIN_MAX_NORMALIZED_SUM";
             default -> "NOT_APPLICABLE_SINGLE_BASELINE";
         };
