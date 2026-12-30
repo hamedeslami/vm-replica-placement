@@ -163,7 +163,6 @@ public final class SolutionRepair {
         // Do not rank or discard candidates using distance, active-PM impact, or
         // hardware-capability preference. NSGA-III evaluates the complete repaired
         // chromosome against all objective functions afterwards.
-        pmCandidatesExamined.add(dataset.numberOfPms());
         VirtualMachine vm = dataset.vm(vmId);
         OptionalInt primaryId = dataset.primaryOfReplica(vmId);
         int primaryHost = primaryId.isPresent() ? solution.getHost(primaryId.getAsInt()) : -1;
