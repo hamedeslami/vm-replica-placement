@@ -100,6 +100,44 @@ class SolutionRepairTest {
     }
 
     @Test
+    void reinsertsReplicasWhenTheirPrimaryIsInvalidatedByCapacityOverload() {
+        List<PhysicalMachine> pms = List.of(
+                new PhysicalMachine(0, 8_000, 8, 2.5, 1),
+                new PhysicalMachine(1, 16_000, 16, 3.0, 2),
+                new PhysicalMachine(2, 8_000, 8, 3.5, 3),
+                new PhysicalMachine(3, 32_000, 32, 4.0, 4)
+        );
+        List<VirtualMachine> vms = List.of(
+                new VirtualMachine(0, 4_000, 4, 1),
+                new VirtualMachine(1, 5_000, 1, 1),
+                new VirtualMachine(2, 2_000, 2, 1)
+        );
+        Dataset dataset = new Dataset(pms, vms,
+                List.of(new VmReplicaMapping(0, List.of(2))),
+                new double[][]{
+                        {0, 1, 2, 3},
+                        {1, 0, 1, 2},
+                        {2, 1, 0, 1},
+                        {3, 2, 1, 0}
+                });
+
+        // The primary and an unrelated VM overload PM 0. The replica is still
+        // individually valid on PM 1, but must be reinserted if the primary moves.
+        PlacementSolution invalid = new PlacementSolution(new int[]{0, 0, 1});
+        ConstraintValidator validator = new ConstraintValidator();
+        assertFalse(validator.isFeasible(dataset, invalid));
+
+        SolutionRepair repair = new SolutionRepair(validator);
+        PlacementSolution repaired = repair.repair(dataset, invalid);
+
+        assertTrue(validator.isFeasible(dataset, repaired));
+        assertEquals(3, repair.statistics().invalidVmsFlagged(),
+                "The primary, its replica, and the unrelated overloaded VM must all be reinserted");
+        assertTrue(ConstraintValidator.hardwareStrictlyStronger(
+                dataset.pm(repaired.getHost(2)), dataset.pm(repaired.getHost(0))));
+    }
+
+    @Test
     void doesNotPreferClosestReplicaHostDuringRepair() {
         List<PhysicalMachine> pms = List.of(
                 new PhysicalMachine(0, 8_000, 8, 2.5, 1),
