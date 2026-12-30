@@ -13,12 +13,13 @@ class ComparisonExperimentMainTest {
     @Test
     void balancedSelectionChoosesNormalizedCompromise() {
         List<ObjectiveValues> front = List.of(
-                new ObjectiveValues(10, 300, 10),
-                new ObjectiveValues(20, 100, 0),
-                new ObjectiveValues(15, 200, 5)
+                new ObjectiveValues(10, 300, 0),
+                new ObjectiveValues(20, 100, 10),
+                new ObjectiveValues(19, 101, 0)
         );
 
-        assertEquals(1, ComparisonExperimentMain.selectBalancedIndex(front));
+        // The third value deliberately conflicts with the two-objective compromise.
+        assertEquals(2, ComparisonExperimentMain.selectBalancedIndex(front));
     }
 
     @Test
